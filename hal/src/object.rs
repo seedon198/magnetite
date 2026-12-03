@@ -226,6 +226,18 @@ pub fn store_notification(n: ObjectRef, hhdm: u64, state: NotificationState) {
     unsafe { ptr.write(state) }
 }
 
+/// Fill `buf` from physical memory at `phys`, reached via the HHDM: for
+/// firmware tables. The caller must have checked that those pages are mapped.
+pub fn read_phys(phys: u64, hhdm: u64, buf: &mut [u8]) {
+    let src = (hhdm + phys) as *const u8;
+    for (i, b) in buf.iter_mut().enumerate() {
+        // SAFETY: per the contract the byte is mapped; it is firmware data no
+        // Rust object lives in, read one volatile byte at a time, so any
+        // alignment is fine.
+        *b = unsafe { core::ptr::read_volatile(src.add(i)) };
+    }
+}
+
 /// Copy `bytes` into physical memory at `phys`, reached via the HHDM. Used to
 /// load code or data into a freshly allocated frame.
 ///

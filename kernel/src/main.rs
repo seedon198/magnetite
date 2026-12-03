@@ -19,6 +19,7 @@ mod cspace;
 mod invoke;
 mod ipc;
 mod log;
+mod pci;
 mod syscall;
 mod task;
 mod thread;
@@ -190,6 +191,9 @@ fn kmain(boot_info: &BootInfo) -> ! {
     // Page-fault diagnostics (M2, #42): register named regions and prove the
     // recoverable-probe + classification path.
     init_fault_diagnostics(boot_info);
+
+    // Where PCIe configuration space is (ADR 0025).
+    pci::discover(boot_info);
 
     // Leave the bootloader's stack, which has no guard page, for a kernel stack
     // that does: an overflow during the rest of boot faults and is named

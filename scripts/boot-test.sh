@@ -27,6 +27,7 @@ cd "$(dirname "$0")/.."
 
 MODE="${1:-bios}"
 MARKERS=(
+    '^\[INFO\] pci: configuration space at '
     '^\[INFO\] task: root task confined'
     '^\[INFO\] ready: '
 )

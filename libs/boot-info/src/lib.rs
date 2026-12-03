@@ -171,6 +171,8 @@ pub struct BootInfo {
     pub framebuffer: Option<Framebuffer>,
     /// The firmware that started the bootloader.
     pub firmware: Firmware,
+    /// Physical address of the ACPI root pointer (RSDP), if reported.
+    pub rsdp: Option<u64>,
     /// The bootloader's name (e.g. `Limine`), empty if not reported.
     pub bootloader_name: ShortStr<32>,
     /// The bootloader's version string, empty if not reported.
@@ -203,6 +205,7 @@ impl BootInfo {
             kernel_virt_base: 0,
             framebuffer: None,
             firmware: Firmware::Unknown,
+            rsdp: None,
             bootloader_name: ShortStr::EMPTY,
             bootloader_version: ShortStr::EMPTY,
             regions: [MemoryRegion::EMPTY; MAX_MEMORY_REGIONS],

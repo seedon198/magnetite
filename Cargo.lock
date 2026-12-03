@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "acpi"
+version = "0.0.1"
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -45,6 +49,7 @@ dependencies = [
 name = "kernel"
 version = "0.0.1"
 dependencies = [
+ "acpi",
  "boot-info",
  "capability",
  "elf",
