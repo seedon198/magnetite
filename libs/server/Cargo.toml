@@ -1,0 +1,16 @@
+[package]
+name = "server"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The server runtime: receive loop, slot allocation and program building (no unsafe, host-testable)."
+publish = false
+
+[dependencies]
+capability = { path = "../capability" }
+loader = { path = "../loader" }
+
+# The real system calls, on the bare-metal target only.
+[target.'cfg(target_os = "none")'.dependencies]
+sys = { path = "../sys" }

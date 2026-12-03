@@ -21,6 +21,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **The server runtime library** (`libs/server`, #20): a receive loop that
+  ends when its endpoint is revoked, a slot allocator, and the builder that
+  fills a new program's address space. `hello` is now a server the root task
+  calls and then stops.
 - **The root task loads programs**
   ([ADR 0024](docs/adr/0024-user-space-loader.md)): a pure, host-tested
   `loader` crate turns an ELF image into pages, and the root task loads the

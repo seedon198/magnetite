@@ -10,6 +10,7 @@
 use core::fmt::{self, Write};
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use server::{Builder, Slots, Syscalls};
 use sys::{kind_code, label, MessageInfo, ObjectKind, SysError, CONSOLE, UNTYPED};
 
 /// The slot root retypes a Notification into.
@@ -390,63 +391,38 @@ const H_CNODE: u64 = 45;
 const H_SPACE: u64 = 46;
 const H_THREAD: u64 = 47;
 const H_DONE: u64 = 48;
-const H_FREE: u64 = 49;
+/// The endpoint it serves on.
+const H_SERVE: u64 = 49;
+const H_FREE: u64 = 50;
 /// Where root fills a frame before the program gets it, and the top of the
 /// program's stack.
 const FILL_AT: u64 = CHILD_STACK + 2 * PAGE;
 const H_STACK_TOP: u64 = 0x80_0000;
 const H_STACK_PAGES: u64 = 2;
 
-/// The new program's address space, as the loader fills it.
-struct Child {
-    next: u64,
-}
-
-impl Child {
-    /// A new object from the program's Untyped, in the next free slot.
-    fn take(&mut self, kind: ObjectKind) -> Result<u64, SysError> {
-        let at = self.next;
-        sys::invoke(H_BUDGET, label::UNTYPED_RETYPE, &[kind_code(kind), 1, at])?;
-        self.next += 1;
-        Ok(at)
+/// The program as a server: it doubles what it is sent, until its endpoint
+/// is taken away, and then says so.
+fn server_checks() -> bool {
+    let mut ok = true;
+    for word in [21, 100] {
+        let info = MessageInfo::new(0, 1, 0);
+        let got = sys::call(H_SERVE, info, [word, 0, 0, 0], sys::NO_SLOT);
+        let doubled = got.and_then(|r| match r.mr[0] == 2 * word {
+            true => Ok(()),
+            false => Err(SysError::InvalidSyscall),
+        });
+        ok &= check("call the server", doubled, Ok(()));
     }
-}
-
-impl loader::Target for Child {
-    type Error = SysError;
-
-    fn map(
-        &mut self,
-        page: u64,
-        access: loader::Access,
-        at: u64,
-        bytes: &[u8],
-    ) -> Result<(), SysError> {
-        let frame = self.take(ObjectKind::Frame)?;
-        let rw = sys::Rights::READ | sys::Rights::WRITE;
-        if !bytes.is_empty() {
-            let mine = [frame, FILL_AT, u64::from(rw.bits())];
-            sys::invoke(sys::SPACE, label::ADDRESS_SPACE_MAP_FRAME, &mine)?;
-            sys::debug::write_bytes(FILL_AT + at, bytes);
-            sys::invoke(frame, label::FRAME_UNMAP, &[])?;
-        }
-        let rights = match access {
-            loader::Access::Read => sys::Rights::READ,
-            loader::Access::Write => rw,
-            loader::Access::Execute => sys::Rights::READ | sys::Rights::EXECUTE,
-        };
-        let theirs = [frame, page, u64::from(rights.bits())];
-        // Install tables, one level at a time, until the frame maps.
-        loop {
-            match sys::invoke(H_SPACE, label::ADDRESS_SPACE_MAP_FRAME, &theirs) {
-                Err(SysError::MissingTable) => {
-                    let table = self.take(ObjectKind::PageTable)?;
-                    sys::invoke(H_SPACE, label::ADDRESS_SPACE_MAP_TABLE, &[table, page])?;
-                }
-                done => return done.map(|_| ()),
-            }
-        }
-    }
+    // Revoking takes its capability; deleting the last one destroys it.
+    ok &= check(
+        "revoke the endpoint",
+        sys::revoke(sys::CNODE, H_SERVE),
+        Ok(()),
+    );
+    let del = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[H_SERVE]);
+    ok &= check("delete it", del, Ok(()));
+    ok &= bits("the server's loop ended with Revoked", H_DONE, 0x100);
+    ok
 }
 
 /// A real program, loaded and started by root from its own memory
@@ -464,9 +440,18 @@ fn program_checks() -> bool {
     let made = cnode
         .and(from(H_BUDGET, ObjectKind::AddressSpace, H_SPACE))
         .and(from(H_BUDGET, ObjectKind::Thread, H_THREAD))
-        .and(from(UNTYPED, ObjectKind::Notification, H_DONE));
+        .and(from(UNTYPED, ObjectKind::Notification, H_DONE))
+        .and(from(UNTYPED, ObjectKind::Endpoint, H_SERVE));
     ok &= check("make its CNode, space and Thread", made, Ok(()));
-    let mut child = Child { next: H_FREE };
+    let mut slots = Slots::new(H_FREE, sys::ROOT_SLOTS);
+    let mut child = Builder {
+        kernel: &mut Syscalls,
+        slots: &mut slots,
+        untyped: H_BUDGET,
+        space: H_SPACE,
+        own_space: sys::SPACE,
+        fill_at: FILL_AT,
+    };
     let entry = match loader::load(HELLO, 1 << 47, H_STACK_TOP, H_STACK_PAGES, &mut child) {
         Ok(entry) => entry,
         Err(e) => {
@@ -476,8 +461,10 @@ fn program_checks() -> bool {
     };
     let send = u64::from(sys::Rights::SEND.bits());
     let copy = |src, dst| sys::invoke(H_CNODE, label::CNODE_COPY, &[src, dst, send]);
-    let caps = copy(H_DONE, 1).and(copy(CONSOLE, CONSOLE));
-    ok &= check("give it a Notification and the console", caps, Ok(()));
+    let recv = u64::from(sys::Rights::RECV.bits());
+    let serve = sys::invoke(H_CNODE, label::CNODE_COPY, &[H_SERVE, 2, recv]);
+    let caps = copy(H_DONE, 1).and(serve).and(copy(CONSOLE, CONSOLE));
+    ok &= check("give it its capabilities", caps, Ok(()));
     // As `_start` expects: it aligns the stack itself.
     let config = [H_CNODE, H_SPACE, entry, H_STACK_TOP];
     let started = sys::invoke(H_THREAD, label::THREAD_CONFIGURE, &config).and(sys::invoke(
@@ -488,7 +475,7 @@ fn program_checks() -> bool {
     ok &= check("start the program", started, Ok(()));
     if ok {
         ok &= bits("it found its data and bss", H_DONE, 6);
-        settle();
+        ok &= server_checks();
     }
     ok &= check(
         "revoke the program's Untyped",

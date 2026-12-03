@@ -79,6 +79,15 @@ name = "sched"
 version = "0.0.1"
 
 [[package]]
+name = "server"
+version = "0.0.1"
+dependencies = [
+ "capability",
+ "loader",
+ "sys",
+]
+
+[[package]]
 name = "sys"
 version = "0.0.1"
 dependencies = [
@@ -96,6 +105,7 @@ dependencies = [
 name = "user-hello"
 version = "0.0.1"
 dependencies = [
+ "server",
  "sys",
 ]
 
@@ -104,6 +114,7 @@ name = "user-root"
 version = "0.0.1"
 dependencies = [
  "loader",
+ "server",
  "sys",
 ]
 

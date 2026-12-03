@@ -15,4 +15,5 @@ bench = false
 
 [dependencies]
 loader = { path = "../../libs/loader" }
+server = { path = "../../libs/server" }
 sys = { path = "../../libs/sys" }
