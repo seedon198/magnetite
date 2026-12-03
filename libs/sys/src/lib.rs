@@ -32,6 +32,8 @@ pub const SPACE: u64 = 5;
 /// The PCIe configuration space, a DeviceRegion (`MAP`), if the machine has
 /// one (ADR 0025).
 pub const DEVICES: u64 = 63;
+/// COM2's I/O ports, an IoPort (`READ`, `WRITE`; ADR 0026).
+pub const COM2: u64 = 62;
 /// Slots in the root task's CNode.
 pub const ROOT_SLOTS: u64 = 64;
 

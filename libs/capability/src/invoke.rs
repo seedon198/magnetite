@@ -147,6 +147,18 @@ pub enum Method {
         /// Slot to install the capability into.
         dst: CapId,
     },
+    /// Read the byte at port `offset` of this IoPort range (ADR 0026).
+    IoPortRead {
+        /// Ports from the range's base.
+        offset: u64,
+    },
+    /// Write `value` to port `offset` of this IoPort range.
+    IoPortWrite {
+        /// Ports from the range's base.
+        offset: u64,
+        /// The byte.
+        value: u8,
+    },
     /// Signal a Notification: OR `bits` into its signal word.
     NotificationSignal {
         /// Bits to set.
@@ -161,6 +173,8 @@ pub enum InvokeOk {
     Done,
     /// A physical address (e.g. from `FrameIdentify`).
     Phys(u64),
+    /// A byte read from a port.
+    Byte(u8),
     /// A reference to a newly created object (e.g. from `UntypedRetype`).
     Created(ObjectRef),
 }
@@ -207,6 +221,7 @@ impl Method {
             }
             Method::FrameUnmap => ObjectKind::Frame,
             Method::DeviceRegionFrame { .. } => ObjectKind::DeviceRegion,
+            Method::IoPortRead { .. } | Method::IoPortWrite { .. } => ObjectKind::IoPort,
             Method::ThreadConfigure { .. } | Method::ThreadResume | Method::ThreadSuspend => {
                 ObjectKind::Thread
             }
@@ -223,7 +238,8 @@ impl Method {
             | Method::CNodeMove { .. }
             | Method::CNodeDelete { .. }
             | Method::CNodeRevoke { .. } => Rights::WRITE,
-            Method::FrameIdentify => Rights::READ,
+            Method::FrameIdentify | Method::IoPortRead { .. } => Rights::READ,
+            Method::IoPortWrite { .. } => Rights::WRITE,
             Method::UntypedRetype { .. }
             | Method::UntypedRetypeCNode { .. }
             | Method::UntypedSplit { .. } => Rights::RETYPE,
@@ -345,6 +361,25 @@ mod tests {
         assert_eq!(Method::FrameUnmap.authorize(&device), Ok(()));
         assert_eq!(
             Method::FrameIdentify.authorize(&device),
+            Err(InvokeError::WrongObject)
+        );
+    }
+
+    #[test]
+    fn port_access_needs_the_matching_right() {
+        let read = Method::IoPortRead { offset: 0 };
+        let write = Method::IoPortWrite {
+            offset: 0,
+            value: 1,
+        };
+        let reader = cap(ObjectKind::IoPort, Rights::READ);
+        assert_eq!(read.authorize(&reader), Ok(()));
+        assert_eq!(
+            write.authorize(&reader),
+            Err(InvokeError::InsufficientRights)
+        );
+        assert_eq!(
+            read.authorize(&cap(ObjectKind::Frame, Rights::ALL)),
             Err(InvokeError::WrongObject)
         );
     }

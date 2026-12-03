@@ -1,0 +1,8 @@
+[package]
+name = "uart"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure polled 16550 driver logic (no unsafe, host-testable)."
+publish = false

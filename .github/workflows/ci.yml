@@ -53,7 +53,7 @@ jobs:
       - name: clippy (bare metal)
         run: >
           cargo clippy
-          -p kernel -p hal -p boot-info -p acpi -p pci -p loader -p server -p sys -p user-root -p user-fault -p user-hello -p user-devmgr
+          -p kernel -p hal -p boot-info -p acpi -p pci -p uart -p loader -p server -p sys -p user-root -p user-fault -p user-hello -p user-devmgr -p user-serial
           --target x86_64-unknown-none
           -- -D warnings
 

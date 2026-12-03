@@ -21,6 +21,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **A serial driver in user space**
+  ([ADR 0026](docs/adr/0026-io-port-capability.md)): an `IoPort` capability
+  covers COM2's ports, and `user/serial`, loaded by the root task, drives the
+  chip (`libs/uart`) as a server. Every boot sends a line through it.
 - **The device manager** ([ADR 0025](docs/adr/0025-pci-configuration-access.md)):
   `DeviceRegion` and `DeviceFrame` capabilities give read-only, uncached pages
   of PCIe configuration space, and `user/devmgr`, loaded by the root task,

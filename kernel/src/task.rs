@@ -14,8 +14,8 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use ::ipc::{IpcError, Message};
 use boot_info::BootInfo;
 use capability::{
-    cnode_bytes, mdb, CapError, CapId, Capability, MessageInfo, ObjectKind, ObjectRef, Rights,
-    SlotRef, Untyped,
+    cnode_bytes, mdb, CapError, CapId, Capability, IoRange, MessageInfo, ObjectKind, ObjectRef,
+    Rights, SlotRef, Untyped,
 };
 use elf::ElfError;
 use hal::frame::PhysFrame;
@@ -162,8 +162,11 @@ pub struct Bootstrap {
 }
 
 /// Slots in a task's keeper CNode: the originals of its CNode, its Untyped,
-/// its own address space and the configuration space.
-const KEEPER_SLOTS: usize = 4;
+/// its own address space, the configuration space and COM2's ports.
+const KEEPER_SLOTS: usize = 5;
+
+/// The root task's slot for COM2's ports (ADR 0026).
+const ROOT_COM2: CapId = CapId(62);
 
 /// The root task's slot for PCIe configuration space (ADR 0025).
 const ROOT_DEVICES: CapId = CapId(63);
@@ -256,6 +259,19 @@ pub fn bootstrap_root(t: ThreadId, console: SlotRef, image: &[u8]) -> Result<Boo
         mdb::copy(r, at, r.slot(t, ROOT_SPACE)?, Rights::MAP | Rights::READ)
     })
     .expect("task: root's address space slot");
+    // COM2's ports, for the serial driver (ADR 0026).
+    let range = IoRange {
+        base: hal::com2::BASE,
+        count: hal::com2::COUNT,
+    };
+    let ports = ObjectRef::new(ObjectKind::IoPort, range.pack());
+    cspace::with(|r| {
+        let at = SlotRef::new(kept, 4);
+        mdb::insert_root(r, at, Capability::new(ports, Rights::ALL))?;
+        let both = Rights::READ | Rights::WRITE;
+        mdb::copy(r, at, r.slot(t, ROOT_COM2)?, both)
+    })
+    .expect("task: root's port slot");
     // The configuration space, if the machine has one (ADR 0025).
     if let Some(region) = crate::pci::region() {
         cspace::with(|r| {

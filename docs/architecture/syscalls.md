@@ -72,6 +72,8 @@ the result in the message registers.
 | 14 | `ThreadResume` | Thread (`WRITE`) | none | none |
 | 15 | `ThreadSuspend` | Thread (`WRITE`) | none | none |
 | 16 | `DeviceRegionFrame` | DeviceRegion (`MAP`) | `mr0` page-aligned offset, `mr1` dst | none |
+| 17 | `IoPortRead` | IoPort (`READ`) | `mr0` offset | `mr0` byte |
+| 18 | `IoPortWrite` | IoPort (`WRITE`) | `mr0` offset, `mr1` byte | none |
 
 - A CNode method works on the CNode the invoked capability names: a
   destination slot, and the slot a delete or revoke names, are there, while a
@@ -108,7 +110,10 @@ the result in the message registers.
   keeping that one. It makes at most 64 deletions per call, then fails with
   `Again` if more remain: call it again to continue (`sys::revoke` loops).
 - Kind codes: Untyped 0, CNode 1, Frame 2, Endpoint 3, Notification 4,
-  AddressSpace 5, Thread 6, PageTable 7, DeviceRegion 8, DeviceFrame 9.
+  AddressSpace 5, Thread 6, PageTable 7, DeviceRegion 8, DeviceFrame 9, IoPort 10.
+- **I/O ports** ([ADR 0026](../adr/0026-io-port-capability.md)): an IoPort
+  names a range, made by the kernel for COM2 only. Offsets outside it are
+  `Unsupported`. It cannot be retyped, and copies cover the same range.
 - **Device pages** ([ADR 0025](../adr/0025-pci-configuration-access.md)):
   `DeviceRegionFrame` makes a DeviceFrame, with `READ` and `MAP` only, for one
   page of the region (`Unsupported` outside it). `AddressSpaceMapFrame` maps
@@ -159,6 +164,7 @@ Limine boot module. It starts with a 64-slot CNode holding exactly:
 | 2 | 256 KiB of Untyped memory | `RETYPE` |
 | 3 | the console endpoint, badge 1 | `SEND` only |
 | 5 | its own address space | `MAP`, `READ` |
+| 62 | COM2's I/O ports | `READ`, `WRITE` |
 | 63 | PCIe configuration space, if the machine has it | `MAP` |
 
 It prints through the **console server**, a kernel thread that receives on the

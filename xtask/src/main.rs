@@ -29,6 +29,7 @@ const USER_PROGRAMS: &[(&str, &str)] = &[("user-root", "root"), ("user-fault", "
 const EMBEDDED_PROGRAMS: &[(&str, &str, &str)] = &[
     ("user-hello", "hello", "MAGNETITE_HELLO"),
     ("user-devmgr", "devmgr", "MAGNETITE_DEVMGR"),
+    ("user-serial", "serial", "MAGNETITE_SERIAL"),
 ];
 
 /// Link flags for user programs: a static, non-PIE executable laid out by
@@ -396,6 +397,9 @@ fn boot(opts: &[String], debug: bool) -> ! {
         "-serial",
         "stdio",
         "-no-reboot",
+        // COM2, which the serial driver in user space sends on (ADR 0026).
+        "-serial",
+        "file:build/com2.log",
     ]
     .iter()
     .map(|s| (*s).to_string())

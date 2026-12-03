@@ -179,6 +179,7 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── elf/           # program image validation
 │   ├── acpi/          # finds PCIe configuration space
 │   ├── pci/           # PCI enumeration
+│   ├── uart/          # 16550 serial driver logic
 │   ├── loader/        # which pages a program needs
 │   ├── server/        # server runtime: receive loop, program building
 │   ├── sys/           # user-side system calls

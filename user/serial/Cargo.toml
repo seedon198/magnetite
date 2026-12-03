@@ -1,0 +1,19 @@
+[package]
+name = "user-serial"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Magnetite user program: the COM2 serial driver (ADR 0026)."
+publish = false
+
+[[bin]]
+name = "serial"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+server = { path = "../../libs/server" }
+sys = { path = "../../libs/sys" }
+uart = { path = "../../libs/uart" }

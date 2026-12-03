@@ -6,8 +6,8 @@
 use ::ipc::Ipc;
 use capability::abi::kind_code;
 use capability::{
-    cnode_bytes, mdb, slot_align, CapError, CapId, InvokeError, InvokeOk, Method, ObjectKind,
-    SlotStore, SysError, MSG_REGISTERS,
+    cnode_bytes, mdb, slot_align, CapError, CapId, InvokeError, InvokeOk, IoRange, Method,
+    ObjectKind, ObjectRef, SlotStore, SysError, MSG_REGISTERS,
 };
 use sched::ThreadId;
 
@@ -45,6 +45,15 @@ pub fn invoke(
     };
 
     match method {
+        Method::IoPortRead { offset } => {
+            let port = port(cap.object, offset)?;
+            Ok(InvokeOk::Byte(hal::com2::read(port)))
+        }
+        Method::IoPortWrite { offset, value } => {
+            let port = port(cap.object, offset)?;
+            hal::com2::write(port, value);
+            Ok(InvokeOk::Done)
+        }
         Method::DeviceRegionFrame { offset, dst } => {
             let dst = slot(reg, dst)?;
             if reg.get(dst).is_some() {
@@ -312,6 +321,13 @@ fn vspace_error(e: hal::vspace::VspaceError) -> InvokeError {
     }
 }
 
+/// The port `offset` into IoPort `object`'s range.
+fn port(object: ObjectRef, offset: u64) -> Result<u16, InvokeError> {
+    IoRange::unpack(object.phys)
+        .port(offset)
+        .ok_or(InvokeError::Unsupported)
+}
+
 /// Invoke `method` on the capability in slot `slot` of thread `t`'s capability
 /// space, for a ring-3 `Call`. Returns the result words for the message
 /// registers. No physical address is ever returned: a retype answers only
@@ -333,6 +349,7 @@ pub fn invoke_current(
         method.authorize(&cap)?;
         Ok(match invoke(ipc, reg, c, slot, method, hhdm)? {
             InvokeOk::Done | InvokeOk::Created(_) => [0; MSG_REGISTERS],
+            InvokeOk::Byte(b) => [u64::from(b), 0, 0, 0],
             InvokeOk::Phys(_) => [kind_code(ObjectKind::Frame), hal::paging::PAGE, 0, 0],
         })
     })

@@ -268,6 +268,10 @@ pub mod label {
     pub const THREAD_SUSPEND: u32 = 15;
     /// Make a DeviceFrame for one page of a DeviceRegion (`offset`, `dst`).
     pub const DEVICE_REGION_FRAME: u32 = 16;
+    /// Read the byte at `offset` into an IoPort's range.
+    pub const IO_PORT_READ: u32 = 17;
+    /// Write a byte (`offset`, `value`) into an IoPort's range.
+    pub const IO_PORT_WRITE: u32 = 18;
 }
 
 /// The ABI code of an object kind.
@@ -284,6 +288,7 @@ pub const fn kind_code(kind: ObjectKind) -> u64 {
         ObjectKind::PageTable => 7,
         ObjectKind::DeviceRegion => 8,
         ObjectKind::DeviceFrame => 9,
+        ObjectKind::IoPort => 10,
     }
 }
 
@@ -301,6 +306,7 @@ pub const fn kind_from_code(code: u64) -> Option<ObjectKind> {
         7 => ObjectKind::PageTable,
         8 => ObjectKind::DeviceRegion,
         9 => ObjectKind::DeviceFrame,
+        10 => ObjectKind::IoPort,
         _ => return None,
     })
 }
@@ -443,6 +449,17 @@ pub fn decode_method(info: MessageInfo, mr: [u64; MSG_REGISTERS]) -> Result<Meth
         }
         label::THREAD_RESUME => Method::ThreadResume,
         label::THREAD_SUSPEND => Method::ThreadSuspend,
+        label::IO_PORT_READ => {
+            need(1)?;
+            Method::IoPortRead { offset: mr[0] }
+        }
+        label::IO_PORT_WRITE => {
+            need(2)?;
+            Method::IoPortWrite {
+                offset: mr[0],
+                value: u8::try_from(mr[1]).map_err(|_| SysError::Unsupported)?,
+            }
+        }
         label::DEVICE_REGION_FRAME => {
             need(2)?;
             Method::DeviceRegionFrame {
@@ -638,17 +655,17 @@ mod tests {
 
     #[test]
     fn kind_codes_round_trip() {
-        for code in 0..10 {
+        for code in 0..11 {
             let kind = kind_from_code(code).unwrap();
             assert_eq!(kind_code(kind), code);
         }
-        assert_eq!(kind_from_code(10), None);
+        assert_eq!(kind_from_code(11), None);
     }
 
     #[test]
     fn unknown_label_is_invalid_syscall() {
         assert_eq!(msg(0, 4, [0; 4]), Err(SysError::InvalidSyscall));
-        assert_eq!(msg(17, 4, [0; 4]), Err(SysError::InvalidSyscall));
+        assert_eq!(msg(19, 4, [0; 4]), Err(SysError::InvalidSyscall));
     }
 
     #[test]
@@ -773,5 +790,27 @@ mod tests {
             msg(label::DEVICE_REGION_FRAME, 1, [0, 0, 0, 0]),
             Err(SysError::InvalidSyscall)
         );
+    }
+
+    #[test]
+    fn decodes_port_access_a_byte_at_a_time() {
+        assert_eq!(
+            msg(label::IO_PORT_READ, 1, [5, 0, 0, 0]),
+            Ok(Method::IoPortRead { offset: 5 })
+        );
+        assert_eq!(
+            msg(label::IO_PORT_WRITE, 2, [0, 0x41, 0, 0]),
+            Ok(Method::IoPortWrite {
+                offset: 0,
+                value: 0x41
+            })
+        );
+        assert_eq!(
+            msg(label::IO_PORT_WRITE, 2, [0, 0x100, 0, 0]),
+            Err(SysError::Unsupported)
+        );
+        assert_eq!(kind_code(ObjectKind::IoPort), 10);
+        let retype = msg(label::UNTYPED_RETYPE, 3, [10, 1, 4, 0]);
+        assert_eq!(retype, Err(SysError::Unsupported));
     }
 }
