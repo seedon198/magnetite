@@ -64,6 +64,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "loader"
+version = "0.0.1"
+dependencies = [
+ "elf",
+]
+
+[[package]]
 name = "page-table"
 version = "0.0.1"
 
@@ -86,9 +93,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-hello"
+version = "0.0.1"
+dependencies = [
+ "sys",
+]
+
+[[package]]
 name = "user-root"
 version = "0.0.1"
 dependencies = [
+ "loader",
  "sys",
 ]
 

@@ -380,6 +380,124 @@ fn task_checks() -> bool {
     ok
 }
 
+/// The program root loads (ADR 0024), embedded by `build.rs`.
+const HELLO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
+
+/// Slots for it: its Untyped, CNode, space, Thread and the Notification it
+/// signals; its frames and tables take the slots from `H_FREE` on.
+const H_BUDGET: u64 = 44;
+const H_CNODE: u64 = 45;
+const H_SPACE: u64 = 46;
+const H_THREAD: u64 = 47;
+const H_DONE: u64 = 48;
+const H_FREE: u64 = 49;
+/// Where root fills a frame before the program gets it, and the top of the
+/// program's stack.
+const FILL_AT: u64 = CHILD_STACK + 2 * PAGE;
+const H_STACK_TOP: u64 = 0x80_0000;
+const H_STACK_PAGES: u64 = 2;
+
+/// The new program's address space, as the loader fills it.
+struct Child {
+    next: u64,
+}
+
+impl Child {
+    /// A new object from the program's Untyped, in the next free slot.
+    fn take(&mut self, kind: ObjectKind) -> Result<u64, SysError> {
+        let at = self.next;
+        sys::invoke(H_BUDGET, label::UNTYPED_RETYPE, &[kind_code(kind), 1, at])?;
+        self.next += 1;
+        Ok(at)
+    }
+}
+
+impl loader::Target for Child {
+    type Error = SysError;
+
+    fn map(
+        &mut self,
+        page: u64,
+        access: loader::Access,
+        at: u64,
+        bytes: &[u8],
+    ) -> Result<(), SysError> {
+        let frame = self.take(ObjectKind::Frame)?;
+        let rw = sys::Rights::READ | sys::Rights::WRITE;
+        if !bytes.is_empty() {
+            let mine = [frame, FILL_AT, u64::from(rw.bits())];
+            sys::invoke(sys::SPACE, label::ADDRESS_SPACE_MAP_FRAME, &mine)?;
+            sys::debug::write_bytes(FILL_AT + at, bytes);
+            sys::invoke(frame, label::FRAME_UNMAP, &[])?;
+        }
+        let rights = match access {
+            loader::Access::Read => sys::Rights::READ,
+            loader::Access::Write => rw,
+            loader::Access::Execute => sys::Rights::READ | sys::Rights::EXECUTE,
+        };
+        let theirs = [frame, page, u64::from(rights.bits())];
+        // Install tables, one level at a time, until the frame maps.
+        loop {
+            match sys::invoke(H_SPACE, label::ADDRESS_SPACE_MAP_FRAME, &theirs) {
+                Err(SysError::MissingTable) => {
+                    let table = self.take(ObjectKind::PageTable)?;
+                    sys::invoke(H_SPACE, label::ADDRESS_SPACE_MAP_TABLE, &[table, page])?;
+                }
+                done => return done.map(|_| ()),
+            }
+        }
+    }
+}
+
+/// A real program, loaded and started by root from its own memory
+/// (ADR 0024), then taken back.
+fn program_checks() -> bool {
+    let mut ok = true;
+    let split = sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &[64 * 1024, H_BUDGET]);
+    ok &= check("split 64 KiB for a program", split, Ok(()));
+    let from = |ut: u64, k, at| sys::invoke(ut, label::UNTYPED_RETYPE, &[kind_code(k), 1, at]);
+    let cnode = sys::invoke(
+        H_BUDGET,
+        label::UNTYPED_RETYPE,
+        &[kind_code(ObjectKind::CNode), 1, H_CNODE, 8],
+    );
+    let made = cnode
+        .and(from(H_BUDGET, ObjectKind::AddressSpace, H_SPACE))
+        .and(from(H_BUDGET, ObjectKind::Thread, H_THREAD))
+        .and(from(UNTYPED, ObjectKind::Notification, H_DONE));
+    ok &= check("make its CNode, space and Thread", made, Ok(()));
+    let mut child = Child { next: H_FREE };
+    let entry = match loader::load(HELLO, 1 << 47, H_STACK_TOP, H_STACK_PAGES, &mut child) {
+        Ok(entry) => entry,
+        Err(e) => {
+            say(format_args!("root: load hello: {e:?}"));
+            return false;
+        }
+    };
+    let send = u64::from(sys::Rights::SEND.bits());
+    let copy = |src, dst| sys::invoke(H_CNODE, label::CNODE_COPY, &[src, dst, send]);
+    let caps = copy(H_DONE, 1).and(copy(CONSOLE, CONSOLE));
+    ok &= check("give it a Notification and the console", caps, Ok(()));
+    // As `_start` expects: it aligns the stack itself.
+    let config = [H_CNODE, H_SPACE, entry, H_STACK_TOP];
+    let started = sys::invoke(H_THREAD, label::THREAD_CONFIGURE, &config).and(sys::invoke(
+        H_THREAD,
+        label::THREAD_RESUME,
+        &[],
+    ));
+    ok &= check("start the program", started, Ok(()));
+    if ok {
+        ok &= bits("it found its data and bss", H_DONE, 6);
+        settle();
+    }
+    ok &= check(
+        "revoke the program's Untyped",
+        sys::revoke(sys::CNODE, H_BUDGET),
+        Ok(()),
+    );
+    ok
+}
+
 fn address_space_checks() -> bool {
     let mut ok = true;
     let kind = |k| kind_code(k);
@@ -568,6 +686,7 @@ fn main() -> ! {
     ok &= address_space_checks();
     ok &= thread_checks();
     ok &= task_checks();
+    ok &= program_checks();
 
     // More arguments than the ABI carries are refused, not truncated (#135).
     let five = sys::invoke(NOTE, label::NOTIFICATION_SIGNAL, &[0b10, 0, 0, 0, 0]);

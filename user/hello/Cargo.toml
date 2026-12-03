@@ -1,0 +1,17 @@
+[package]
+name = "user-hello"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Magnetite user program: hello, which the root task loads (ADR 0024)."
+publish = false
+
+[[bin]]
+name = "hello"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+sys = { path = "../../libs/sys" }

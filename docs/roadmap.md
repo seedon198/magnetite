@@ -97,6 +97,7 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 
 - [x] Capability revoke: the derivation tree of [ADR 0020](adr/0020-capability-derivation-and-revoke.md) (#156), before any `GRANT` path between tasks
 - [x] Notification wait ([ADR 0022](adr/0022-notification-wait.md)), Untyped splitting, user-created `Thread` and `AddressSpace` objects ([ADR 0023](adr/0023-user-threads-and-address-spaces.md)) (#162)
+- [x] The root task loads and starts a program ([ADR 0024](adr/0024-user-space-loader.md))
 - [ ] Server runtime library (`libs/`): receive-loop, capability plumbing
 - [ ] Device manager server; bus enumeration (PCI/PCIe via ECAM)
 - [ ] Driver-as-server model proven end to end (e.g. serial or a timer server)
