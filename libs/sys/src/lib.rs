@@ -29,6 +29,9 @@ pub const CONSOLE: u64 = 3;
 /// The root task's own address space (`MAP`, `READ`), to map frames it
 /// retypes into (ADR 0023).
 pub const SPACE: u64 = 5;
+/// The PCIe configuration space, a DeviceRegion (`MAP`), if the machine has
+/// one (ADR 0025).
+pub const DEVICES: u64 = 63;
 /// Slots in the root task's CNode.
 pub const ROOT_SLOTS: u64 = 64;
 
@@ -202,6 +205,12 @@ pub fn write(console: u64, bytes: &[u8]) -> Result<(), SysError> {
 /// Write `s` to the console endpoint in `console`.
 pub fn print(console: u64, s: &str) -> Result<(), SysError> {
     write(console, s.as_bytes())
+}
+
+/// Read the 32-bit device register at `addr`, in a page the program has
+/// mapped. A bad address ends the program.
+pub fn read_device(addr: u64) -> u32 {
+    arch::read_u32(addr)
 }
 
 /// Debugging aids for the kernel's confinement tests.

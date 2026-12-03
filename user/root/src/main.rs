@@ -383,6 +383,7 @@ fn task_checks() -> bool {
 
 /// The program root loads (ADR 0024), embedded by `build.rs`.
 const HELLO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
+const DEVMGR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devmgr.elf"));
 
 /// Slots for it: its Untyped, CNode, space, Thread and the Notification it
 /// signals; its frames and tables take the slots from `H_FREE` on.
@@ -425,25 +426,28 @@ fn server_checks() -> bool {
     ok
 }
 
-/// A real program, loaded and started by root from its own memory
-/// (ADR 0024), then taken back.
-fn program_checks() -> bool {
-    let mut ok = true;
+/// Split the program Untyped.
+fn program_budget() -> bool {
     let split = sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &[64 * 1024, H_BUDGET]);
-    ok &= check("split 64 KiB for a program", split, Ok(()));
-    let from = |ut: u64, k, at| sys::invoke(ut, label::UNTYPED_RETYPE, &[kind_code(k), 1, at]);
+    check("split 64 KiB for a program", split, Ok(()))
+}
+
+/// Build a CNode, address space and Thread from `H_BUDGET`, load `image`,
+/// copy `caps` (root's slot, the program's slot, rights) into its CNode and
+/// start it. Its own CNode and space are `H_CNODE` and `H_SPACE`.
+fn start(image: &[u8], caps: &[(u64, u64, sys::Rights)]) -> bool {
+    let mut ok = true;
+    let from = |k, at| sys::invoke(H_BUDGET, label::UNTYPED_RETYPE, &[kind_code(k), 1, at]);
     let cnode = sys::invoke(
         H_BUDGET,
         label::UNTYPED_RETYPE,
         &[kind_code(ObjectKind::CNode), 1, H_CNODE, 8],
     );
     let made = cnode
-        .and(from(H_BUDGET, ObjectKind::AddressSpace, H_SPACE))
-        .and(from(H_BUDGET, ObjectKind::Thread, H_THREAD))
-        .and(from(UNTYPED, ObjectKind::Notification, H_DONE))
-        .and(from(UNTYPED, ObjectKind::Endpoint, H_SERVE));
+        .and(from(ObjectKind::AddressSpace, H_SPACE))
+        .and(from(ObjectKind::Thread, H_THREAD));
     ok &= check("make its CNode, space and Thread", made, Ok(()));
-    let mut slots = Slots::new(H_FREE, sys::ROOT_SLOTS);
+    let mut slots = Slots::new(H_FREE, sys::DEVICES);
     let mut child = Builder {
         kernel: &mut Syscalls,
         slots: &mut slots,
@@ -452,19 +456,19 @@ fn program_checks() -> bool {
         own_space: sys::SPACE,
         fill_at: FILL_AT,
     };
-    let entry = match loader::load(HELLO, 1 << 47, H_STACK_TOP, H_STACK_PAGES, &mut child) {
+    let entry = match loader::load(image, 1 << 47, H_STACK_TOP, H_STACK_PAGES, &mut child) {
         Ok(entry) => entry,
         Err(e) => {
-            say(format_args!("root: load hello: {e:?}"));
+            say(format_args!("root: load: {e:?}"));
             return false;
         }
     };
-    let send = u64::from(sys::Rights::SEND.bits());
-    let copy = |src, dst| sys::invoke(H_CNODE, label::CNODE_COPY, &[src, dst, send]);
-    let recv = u64::from(sys::Rights::RECV.bits());
-    let serve = sys::invoke(H_CNODE, label::CNODE_COPY, &[H_SERVE, 2, recv]);
-    let caps = copy(H_DONE, 1).and(serve).and(copy(CONSOLE, CONSOLE));
-    ok &= check("give it its capabilities", caps, Ok(()));
+    let mut given = Ok(());
+    for &(src, dst, rights) in caps {
+        let args = [src, dst, u64::from(rights.bits())];
+        given = given.and(sys::invoke(H_CNODE, label::CNODE_COPY, &args).map(|_| ()));
+    }
+    ok &= check("give it its capabilities", given, Ok(()));
     // As `_start` expects: it aligns the stack itself.
     let config = [H_CNODE, H_SPACE, entry, H_STACK_TOP];
     let started = sys::invoke(H_THREAD, label::THREAD_CONFIGURE, &config).and(sys::invoke(
@@ -473,15 +477,146 @@ fn program_checks() -> bool {
         &[],
     ));
     ok &= check("start the program", started, Ok(()));
-    if ok {
-        ok &= bits("it found its data and bss", H_DONE, 6);
-        ok &= server_checks();
-    }
-    ok &= check(
+    ok
+}
+
+/// Take back everything the program was built from.
+fn stop_program() -> bool {
+    check(
         "revoke the program's Untyped",
         sys::revoke(sys::CNODE, H_BUDGET),
         Ok(()),
+    )
+}
+
+/// A real program, loaded and started by root from its own memory
+/// (ADR 0024), then taken back.
+fn program_checks() -> bool {
+    let mut ok = program_budget();
+    let from = |k, at| sys::invoke(UNTYPED, label::UNTYPED_RETYPE, &[kind_code(k), 1, at]);
+    let made = from(ObjectKind::Notification, H_DONE).and(from(ObjectKind::Endpoint, H_SERVE));
+    ok &= check("make its Notification and Endpoint", made, Ok(()));
+    let started = start(
+        HELLO,
+        &[
+            (H_DONE, 1, sys::Rights::SEND),
+            (H_SERVE, 2, sys::Rights::RECV),
+            (CONSOLE, CONSOLE, sys::Rights::SEND),
+        ],
     );
+    ok &= started;
+    if started {
+        ok &= bits("it found its data and bss", H_DONE, 6);
+        settle();
+        ok &= server_checks();
+    }
+    ok & stop_program()
+}
+
+/// The device manager (ADR 0025): given the configuration space, its own
+/// space and CNode, and nothing else that reaches hardware.
+fn devmgr_checks() -> bool {
+    let mut ok = true;
+    let started = start(
+        DEVMGR,
+        &[
+            (H_DONE, 1, sys::Rights::SEND),
+            (CONSOLE, CONSOLE, sys::Rights::SEND),
+            (sys::DEVICES, 4, sys::Rights::MAP),
+            (H_SPACE, 5, sys::Rights::MAP),
+            (H_CNODE, 6, sys::Rights::WRITE),
+        ],
+    );
+    ok &= started;
+    if started {
+        // QEMU's q35 has at least its host bridge, ISA bridge and SATA.
+        let found = sys::wait(H_DONE).and_then(|n| match n {
+            3.. => Ok(()),
+            _ => Err(SysError::InvalidSyscall),
+        });
+        ok &= check("the device manager found the devices", found, Ok(()));
+        settle();
+    }
+    ok & stop_program()
+}
+
+/// Slots for device frames (free once the program's Untyped is revoked), and
+/// where root maps one: a page after the one it fills frames at.
+const DEV: u64 = 50;
+const DEV_COPY: u64 = 51;
+const DEV_KEPT: u64 = 52;
+const DEV_AT: u64 = FILL_AT + PAGE;
+
+/// Device pages (ADR 0025): one at a time out of the region, only readable,
+/// and taken back by revoking the region.
+fn device_checks() -> bool {
+    let mut ok = true;
+    let frame = |offset, at| sys::invoke(sys::DEVICES, label::DEVICE_REGION_FRAME, &[offset, at]);
+    ok &= check("a device frame for the first page", frame(0, DEV), Ok(()));
+    ok &= check(
+        "into that slot again",
+        frame(0, DEV),
+        Err(SysError::CapOccupied),
+    );
+    for (offset, what) in [
+        (1, "an unaligned page"),
+        (1 << 40, "a page past the region"),
+    ] {
+        ok &= check(what, frame(offset, DEV_COPY), Err(SysError::Unsupported));
+    }
+    let rights = |r: sys::Rights| u64::from(r.bits());
+    let map = |f, r| {
+        sys::invoke(
+            sys::SPACE,
+            label::ADDRESS_SPACE_MAP_FRAME,
+            &[f, DEV_AT, rights(r)],
+        )
+    };
+    let read = sys::Rights::READ;
+    for (extra, what) in [
+        (sys::Rights::WRITE, "map it writable"),
+        (sys::Rights::EXECUTE, "map it executable"),
+    ] {
+        ok &= check(what, map(DEV, read | extra), Err(SysError::CapNotPermitted));
+    }
+    let mint = sys::invoke(
+        sys::CNODE,
+        label::CNODE_MINT,
+        &[DEV, DEV_COPY, rights(read), 7],
+    );
+    ok &= check("mint it", mint, Err(SysError::CapNotPermitted));
+    ok &= check("map it for reading", map(DEV, read), Ok(()));
+    if ok {
+        let vendor = sys::read_device(DEV_AT) & 0xffff;
+        let intel = match vendor {
+            0x8086 => Ok(()),
+            _ => Err(SysError::InvalidSyscall),
+        };
+        ok &= check("the host bridge is Intel's", intel, Ok(()));
+    }
+    let copy = |r| sys::invoke(sys::CNODE, label::CNODE_COPY, &[DEV, DEV_COPY, rights(r)]);
+    let wide = copy(read | sys::Rights::WRITE);
+    ok &= check(
+        "widen a copy to write",
+        wide,
+        Err(SysError::CapNotPermitted),
+    );
+    ok &= check(
+        "copy the device frame",
+        copy(read | sys::Rights::MAP),
+        Ok(()),
+    );
+    ok &= check(
+        "revoke the region",
+        sys::revoke(sys::CNODE, sys::DEVICES),
+        Ok(()),
+    );
+    let gone = sys::invoke(DEV, label::FRAME_UNMAP, &[]);
+    ok &= check("the frame is gone", gone, Err(SysError::InvalidCap));
+    // The address is free again, so the revoke unmapped it. Left mapped for
+    // the kernel to look at.
+    ok &= check("another frame", frame(0, DEV_KEPT), Ok(()));
+    ok &= check("map it where the first was", map(DEV_KEPT, read), Ok(()));
     ok
 }
 
@@ -606,7 +741,7 @@ fn address_space_checks() -> bool {
 
 fn main() -> ! {
     say(format_args!(
-        "root: hello from ring 3; slots 0 null, 1 CNode, 2 Untyped 256 KiB, 3 console, 5 its address space"
+        "root: hello from ring 3; slots 0 null, 1 CNode, 2 Untyped 256 KiB, 3 console, 5 its address space, 63 PCI configuration"
     ));
     let mut ok = true;
 
@@ -674,6 +809,8 @@ fn main() -> ! {
     ok &= thread_checks();
     ok &= task_checks();
     ok &= program_checks();
+    ok &= devmgr_checks();
+    ok &= device_checks();
 
     // More arguments than the ABI carries are refused, not truncated (#135).
     let five = sys::invoke(NOTE, label::NOTIFICATION_SIGNAL, &[0b10, 0, 0, 0, 0]);

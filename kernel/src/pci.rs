@@ -3,9 +3,27 @@
 //! is the pure `acpi` crate's; this supplies it with physical memory.
 
 use boot_info::{BootInfo, RegionKind};
+use capability::{ObjectKind, ObjectRef};
 use hal::paging::{Flags, PAGE};
+use hal::sync::SpinLock;
 
 use crate::KERNEL_SPACE;
+
+/// The configuration space found at boot: (start, length). A leaf lock.
+static REGION: SpinLock<Option<(u64, u64)>> = SpinLock::new(None);
+
+/// The configuration space as a DeviceRegion object, if there is one.
+pub fn region() -> Option<ObjectRef> {
+    hal::cpu::without_interrupts(|| *REGION.lock())
+        .map(|(start, _)| ObjectRef::new(ObjectKind::DeviceRegion, start))
+}
+
+/// The physical page `offset` bytes into region `object`; `None` unless the
+/// offset is page-aligned and inside it.
+pub fn page(object: ObjectRef, offset: u64) -> Option<u64> {
+    let (start, len) = hal::cpu::without_interrupts(|| *REGION.lock())?;
+    (object.phys == start && offset.is_multiple_of(PAGE) && offset < len).then(|| start + offset)
+}
 
 /// Whether `[start, start + len)` touches memory that is RAM the kernel or
 /// the bootloader uses: never firmware tables to read this way, and never
@@ -65,6 +83,7 @@ pub fn discover(boot_info: &BootInfo) {
         crate::warn!("pci: configuration space at {start:#x} overlaps RAM; ignored");
         return;
     }
+    hal::cpu::without_interrupts(|| *REGION.lock() = Some((start, len)));
     crate::info!(
         "pci: configuration space at {start:#x}, {} MiB, buses {} to {}",
         len >> 20,

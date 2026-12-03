@@ -61,7 +61,10 @@ pub fn live() -> usize {
 /// it is in; `None` for any other kind, an unmapped capability, or a record
 /// of a destroyed space.
 pub fn mapping(cap: &Capability<ObjectRef>) -> Option<(Mapping, ObjectRef)> {
-    if !matches!(cap.object.kind, ObjectKind::Frame | ObjectKind::PageTable) {
+    if !matches!(
+        cap.object.kind,
+        ObjectKind::Frame | ObjectKind::PageTable | ObjectKind::DeviceFrame
+    ) {
         return None;
     }
     let m = Mapping::unpack(cap.badge)?;
@@ -78,7 +81,7 @@ pub fn unmap(cap: &Capability<ObjectRef>, hhdm: u64) {
         return;
     };
     match cap.object.kind {
-        ObjectKind::Frame => {
+        ObjectKind::Frame | ObjectKind::DeviceFrame => {
             hal::vspace::unmap_frame(root, m.vaddr(), cap.object, hhdm);
         }
         _ => {

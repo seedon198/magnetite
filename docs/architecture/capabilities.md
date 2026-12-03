@@ -134,6 +134,8 @@ budget and cannot exhaust kernel memory.
 | `AddressSpace` | a page-table root | a PML4, and an ASID | retyped and mapped into by tasks ([ADR 0023](../adr/0023-user-threads-and-address-spaces.md)); boot tasks' spaces are built by the kernel's loader |
 | `PageTable` | one page-table page below a root | one page | retyped and installed by tasks (ADR 0023) |
 | `Thread` | a schedulable context | 16 KiB, its kernel stack, and a thread slot | retyped, configured, started and stopped by tasks (ADR 0023) |
+| `DeviceRegion` | a range of device registers | none: device memory | made by the kernel for PCIe configuration space ([ADR 0025](../adr/0025-pci-configuration-access.md)) |
+| `DeviceFrame` | one page of a region | none: device memory | mapped uncached and read-only |
 
 Each kind's storage `(size, align)` comes from `ObjectKind::fixed_layout` (or
 `cnode_bytes` for a CNode).

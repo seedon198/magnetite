@@ -6,8 +6,8 @@
 # `x86_64-unknown-none` explicitly via `cargo xtask build`.
 [workspace]
 resolver = "2"
-members = ["kernel", "hal", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi", "libs/sys", "user/root", "user/fault", "user/hello", "xtask"]
-default-members = ["xtask", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi"]
+members = ["kernel", "hal", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi", "libs/pci", "libs/sys", "user/root", "user/fault", "user/hello", "user/devmgr", "xtask"]
+default-members = ["xtask", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi", "libs/pci"]
 
 [workspace.package]
 edition = "2021"

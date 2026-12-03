@@ -45,6 +45,18 @@ pub fn invoke(
     };
 
     match method {
+        Method::DeviceRegionFrame { offset, dst } => {
+            let dst = slot(reg, dst)?;
+            if reg.get(dst).is_some() {
+                return Err(InvokeError::Cap(CapError::Occupied));
+            }
+            let phys = crate::pci::page(cap.object, offset).ok_or(InvokeError::Unsupported)?;
+            let obj = ObjectRef::new(ObjectKind::DeviceFrame, phys);
+            // Never more than this: copies can only narrow it (ADR 0025).
+            let cap = Capability::new(obj, Rights::READ | Rights::MAP);
+            mdb::insert_child(reg, at, dst, cap).map_err(|e| InvokeError::Cap(e.into()))?;
+            Ok(InvokeOk::Created(obj))
+        }
         Method::CNodeCopy { src, dst, rights } => {
             let (src, dst) = (slot(reg, src)?, target(reg, dst)?);
             cspace::copy(reg, src, dst, rights).map_err(InvokeError::Cap)?;
@@ -181,7 +193,8 @@ pub fn invoke(
         } => {
             let f = slot(reg, frame)?;
             let mut e = reg.entry(f).ok_or(InvokeError::Cap(CapError::Empty))?;
-            if e.cap.object.kind != ObjectKind::Frame {
+            let device = e.cap.object.kind == ObjectKind::DeviceFrame;
+            if !device && e.cap.object.kind != ObjectKind::Frame {
                 return Err(InvokeError::WrongObject);
             }
             // Within the frame capability's rights, readable, and never both
@@ -196,6 +209,12 @@ pub fn invoke(
             let (asid, generation) =
                 crate::vspace::of(cap.object).ok_or(InvokeError::Unsupported)?;
             let mut flags = hal::paging::Flags::empty();
+            if device {
+                // Device registers are never cached.
+                flags = flags
+                    .union(hal::paging::Flags::NO_CACHE)
+                    .union(hal::paging::Flags::WRITE_THROUGH);
+            }
             if rights.contains(Rights::WRITE) {
                 flags = flags.union(hal::paging::Flags::WRITABLE);
             }

@@ -46,6 +46,13 @@ pub fn read_u64(addr: u64) -> u64 {
     unsafe { core::ptr::read_volatile(addr as *const u64) }
 }
 
+/// Read 4 bytes at `addr`, which may fault.
+pub fn read_u32(addr: u64) -> u32 {
+    // SAFETY: as `read_u64`: a bad address ends the program, and a volatile
+    // read changes no memory of ours. The caller aligns it.
+    unsafe { core::ptr::read_volatile(addr as *const u32) }
+}
+
 /// Write `bytes` at `addr`, which may fault.
 pub fn write_bytes(addr: u64, bytes: &[u8]) {
     for (i, b) in bytes.iter().enumerate() {

@@ -71,6 +71,7 @@ the result in the message registers.
 | 13 | `ThreadConfigure` | Thread (`WRITE`) | `mr0` CNode slot, `mr1` AddressSpace slot, `mr2` entry, `mr3` stack pointer | none |
 | 14 | `ThreadResume` | Thread (`WRITE`) | none | none |
 | 15 | `ThreadSuspend` | Thread (`WRITE`) | none | none |
+| 16 | `DeviceRegionFrame` | DeviceRegion (`MAP`) | `mr0` page-aligned offset, `mr1` dst | none |
 
 - A CNode method works on the CNode the invoked capability names: a
   destination slot, and the slot a delete or revoke names, are there, while a
@@ -107,7 +108,12 @@ the result in the message registers.
   keeping that one. It makes at most 64 deletions per call, then fails with
   `Again` if more remain: call it again to continue (`sys::revoke` loops).
 - Kind codes: Untyped 0, CNode 1, Frame 2, Endpoint 3, Notification 4,
-  AddressSpace 5, Thread 6, PageTable 7.
+  AddressSpace 5, Thread 6, PageTable 7, DeviceRegion 8, DeviceFrame 9.
+- **Device pages** ([ADR 0025](../adr/0025-pci-configuration-access.md)):
+  `DeviceRegionFrame` makes a DeviceFrame, with `READ` and `MAP` only, for one
+  page of the region (`Unsupported` outside it). `AddressSpaceMapFrame` maps
+  it uncached and read-only, and `FrameUnmap` undoes that. It cannot be
+  minted, and neither kind can be retyped from Untyped.
 - **No physical address ever reaches ring 3.** A retype answers only success,
   and identifying a frame gives its kind and size.
 
@@ -153,6 +159,7 @@ Limine boot module. It starts with a 64-slot CNode holding exactly:
 | 2 | 256 KiB of Untyped memory | `RETYPE` |
 | 3 | the console endpoint, badge 1 | `SEND` only |
 | 5 | its own address space | `MAP`, `READ` |
+| 63 | PCIe configuration space, if the machine has it | `MAP` |
 
 It prints through the **console server**, a kernel thread that receives on the
 console endpoint: each `Call` carries up to 32 bytes (label = byte count,

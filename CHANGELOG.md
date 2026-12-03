@@ -21,6 +21,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **The device manager** ([ADR 0025](docs/adr/0025-pci-configuration-access.md)):
+  `DeviceRegion` and `DeviceFrame` capabilities give read-only, uncached pages
+  of PCIe configuration space, and `user/devmgr`, loaded by the root task,
+  lists every PCI function (`libs/pci`).
 - **Finding PCIe configuration space**
   ([ADR 0025](docs/adr/0025-pci-configuration-access.md)): a pure,
   host-tested ACPI parser (`libs/acpi`) finds ECAM through the MCFG table, and
