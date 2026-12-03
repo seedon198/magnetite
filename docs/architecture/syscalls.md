@@ -179,4 +179,5 @@ mapping anything.
 The root task can load a program too
 ([ADR 0024](../adr/0024-user-space-loader.md)): `xtask` embeds `user/hello`
 in it, and `libs/loader` maps the image into an address space the root task
-builds from its own memory, after the same `libs/elf` checks.
+builds from its own memory, after the same `libs/elf` checks. A server is written with `libs/server`:
+`serve` runs its receive loop until its endpoint is revoked.
