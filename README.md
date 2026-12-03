@@ -31,7 +31,8 @@
 > synchronous IPC, and its first user programs: separately built tasks running
 > in ring 3, confined to the capabilities they are given
 > ([v0.4.0](https://github.com/seedon198/magnetite/releases/tag/v0.4.0), M4
-> complete). User-space servers (M5) and the security tooling are still ahead.
+> complete). M5, user-space servers, is in progress; the security tooling is
+> still ahead.
 > For authorized security research and testing only.
 
 <p align="center">
@@ -160,7 +161,7 @@ cargo xtask run        # build the ISO and boot it in QEMU (serial on your termi
 | **M2** Memory & isolation | Frame allocator, own page tables, W^X, KASLR, guard pages | ✅ [v0.2.0](https://github.com/seedon198/magnetite/releases/tag/v0.2.0) |
 | **M3** Capabilities | Capability spaces, Untyped and retype, invocation | ✅ [v0.3.0](https://github.com/seedon198/magnetite/releases/tag/v0.3.0) |
 | **M4** Scheduling & IPC | Threads, preemption, ring 3, synchronous IPC | ✅ [v0.4.0](https://github.com/seedon198/magnetite/releases/tag/v0.4.0) |
-| **M5** User servers | First user-space server and device manager over IPC | next |
+| **M5** User servers | First user-space server and device manager over IPC | in progress |
 | **M6** Devices & network | virtio and real NIC drivers as servers, network stack | planned |
 | **M7** Security runtime | Embedded scripting runtime and the first native tools | planned |
 
@@ -174,6 +175,12 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 ├── hal/         # the hardware crate, allowed `unsafe`: CPU tables, paging, context switch, asm
 ├── libs/        # pure no_std crates, host-tested
 │   ├── capability/    # capability model and message ABI
+│   ├── ipc/           # synchronous IPC logic
+│   ├── elf/           # program image validation
+│   ├── acpi/          # finds PCIe configuration space
+│   ├── loader/        # which pages a program needs
+│   ├── server/        # server runtime: receive loop, program building
+│   ├── sys/           # user-side system calls
 │   ├── sched/         # scheduling policy
 │   ├── frame-alloc/   # physical frame allocator
 │   ├── page-table/    # page-table logic

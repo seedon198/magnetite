@@ -23,7 +23,7 @@ use limine::paging::Mode;
 use limine::request::{
     BootloaderInfoRequest, ExecutableAddressRequest, FirmwareTypeRequest, FramebufferRequest,
     HhdmRequest, MemoryMapRequest, ModuleRequest, PagingModeRequest, RequestsEndMarker,
-    RequestsStartMarker,
+    RequestsStartMarker, RsdpRequest,
 };
 use limine::BaseRevision;
 
@@ -107,6 +107,11 @@ static BOOTLOADER_INFO: BootloaderInfoRequest = BootloaderInfoRequest::new();
 #[unsafe(link_section = ".requests")]
 static FIRMWARE_TYPE: FirmwareTypeRequest = FirmwareTypeRequest::new();
 
+/// The ACPI root pointer, to find PCIe configuration space (ADR 0025).
+#[used]
+#[unsafe(link_section = ".requests")]
+static RSDP: RsdpRequest = RsdpRequest::new();
+
 /// The user programs loaded alongside the kernel (#82).
 #[used]
 #[unsafe(link_section = ".requests")]
@@ -178,6 +183,12 @@ pub extern "C" fn _start() -> ! {
             FirmwareType::UEFI_32 | FirmwareType::UEFI_64 => Firmware::Uefi,
             _ => Firmware::Unknown,
         };
+    }
+
+    if let Some(rsdp) = RSDP.get_response() {
+        // Physical at our base revision; an HHDM address at others.
+        let at = rsdp.address() as u64;
+        boot_info.rsdp = Some(at.checked_sub(boot_info.hhdm_offset).unwrap_or(at));
     }
 
     if let Some(modules) = MODULES.get_response() {

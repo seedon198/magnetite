@@ -33,6 +33,7 @@ accepted** - ADRs record the outcome of that discussion, they don't replace it.
 | [0022](0022-notification-wait.md) | Notification wait: `Recv` on a Notification capability | Accepted |
 | [0023](0023-user-threads-and-address-spaces.md) | User-created threads and address spaces | Accepted |
 | [0024](0024-user-space-loader.md) | The root task loads programs | Accepted |
+| [0025](0025-pci-configuration-access.md) | Read-only PCI configuration space for a device manager | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, and
 open a PR labelled `adr`.
