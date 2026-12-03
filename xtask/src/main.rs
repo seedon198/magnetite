@@ -23,11 +23,13 @@ const KERNEL_TARGET: &str = "x86_64-unknown-none";
 /// binary). Each lands at `/boot/<binary>` on the ISO.
 const USER_PROGRAMS: &[(&str, &str)] = &[("user-root", "root"), ("user-fault", "fault")];
 
-/// A program the root task loads itself (ADR 0024): (package, binary). It is
-/// built first and embedded in the root task, not put on the ISO; the second
-/// item names the variable `user/root/build.rs` reads its path from.
-const EMBEDDED_PROGRAM: (&str, &str) = ("user-hello", "hello");
-const EMBEDDED_ENV: &str = "MAGNETITE_HELLO";
+/// Programs the root task loads itself (ADR 0024): (package, binary, the
+/// variable `user/root/build.rs` reads its path from). They are built first
+/// and embedded in the root task, not put on the ISO.
+const EMBEDDED_PROGRAMS: &[(&str, &str, &str)] = &[
+    ("user-hello", "hello", "MAGNETITE_HELLO"),
+    ("user-devmgr", "devmgr", "MAGNETITE_DEVMGR"),
+];
 
 /// Link flags for user programs: a static, non-PIE executable laid out by
 /// `user/link.ld`. Passed as `CARGO_ENCODED_RUSTFLAGS`, which replaces the
@@ -114,21 +116,27 @@ fn cargo() -> String {
 /// so their flags never invalidate the kernel's build). Returns each
 /// program's (binary name, ELF path).
 fn build_user() -> Vec<(&'static str, PathBuf)> {
-    let (package, bin) = EMBEDDED_PROGRAM;
-    cargo_user(&[package], None);
+    let packages: Vec<&str> = EMBEDDED_PROGRAMS.iter().map(|p| p.0).collect();
+    cargo_user(&packages, &[]);
     // The build script resolves paths from its own package, so: absolute.
-    let embedded =
-        std::path::absolute(user_elf(bin)).unwrap_or_else(|e| fail(&format!("path of {bin}: {e}")));
+    let embedded: Vec<(&str, PathBuf)> = EMBEDDED_PROGRAMS
+        .iter()
+        .map(|&(_, bin, variable)| {
+            let path = std::path::absolute(user_elf(bin))
+                .unwrap_or_else(|e| fail(&format!("path of {bin}: {e}")));
+            (variable, path)
+        })
+        .collect();
     let packages: Vec<&str> = USER_PROGRAMS.iter().map(|&(package, _)| package).collect();
-    cargo_user(&packages, Some(&embedded));
+    cargo_user(&packages, &embedded);
     USER_PROGRAMS
         .iter()
         .map(|&(_, bin)| (bin, user_elf(bin)))
         .collect()
 }
 
-/// Build `packages` for ring 3, telling them where the embedded program is.
-fn cargo_user(packages: &[&str], embedded: Option<&Path>) {
+/// Build `packages` for ring 3, with the embedded programs' paths in `env`.
+fn cargo_user(packages: &[&str], env: &[(&str, PathBuf)]) {
     let mut args = vec!["build", "--release", "--target", KERNEL_TARGET];
     args.extend(["--target-dir", "target/user"]);
     for package in packages {
@@ -137,11 +145,11 @@ fn cargo_user(packages: &[&str], embedded: Option<&Path>) {
     let mut command = Command::new(cargo());
     command
         .args(&args)
-        .env("CARGO_ENCODED_RUSTFLAGS", USER_RUSTFLAGS.join("\x1f"))
-        .env_remove(EMBEDDED_ENV);
-    if let Some(path) = embedded {
-        command.env(EMBEDDED_ENV, path);
+        .env("CARGO_ENCODED_RUSTFLAGS", USER_RUSTFLAGS.join("\x1f"));
+    for (_, _, variable) in EMBEDDED_PROGRAMS {
+        command.env_remove(variable);
     }
+    command.envs(env.iter().map(|(k, v)| (k, v)));
     let status = command
         .status()
         .unwrap_or_else(|e| fail(&format!("failed to run cargo: {e}")));

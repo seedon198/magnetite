@@ -366,7 +366,7 @@ pub fn copy(r: &mut Registry, src: SlotRef, dst: SlotRef, rights: Rights) -> Res
         return Err(CapError::NotPermitted);
     }
     mdb::copy(r, src, dst, rights)?;
-    if kind == ObjectKind::Frame {
+    if matches!(kind, ObjectKind::Frame | ObjectKind::DeviceFrame) {
         let mut e = r.get(dst).expect("cspace: the copy just made");
         e.cap.badge = 0;
         r.set(dst, Some(e));
@@ -388,7 +388,10 @@ pub fn mint(
     badge: u64,
 ) -> Result<(), CapError> {
     let kind = r.cap(src)?.object.kind;
-    if matches!(kind, ObjectKind::Frame | ObjectKind::PageTable) {
+    if matches!(
+        kind,
+        ObjectKind::Frame | ObjectKind::PageTable | ObjectKind::DeviceFrame
+    ) {
         return Err(CapError::NotPermitted);
     }
     mdb::mint(r, src, dst, rights, badge)

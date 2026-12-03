@@ -80,6 +80,10 @@ name = "page-table"
 version = "0.0.1"
 
 [[package]]
+name = "pci"
+version = "0.0.1"
+
+[[package]]
 name = "sched"
 version = "0.0.1"
 
@@ -97,6 +101,14 @@ name = "sys"
 version = "0.0.1"
 dependencies = [
  "capability",
+]
+
+[[package]]
+name = "user-devmgr"
+version = "0.0.1"
+dependencies = [
+ "pci",
+ "sys",
 ]
 
 [[package]]

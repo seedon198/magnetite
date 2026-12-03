@@ -32,6 +32,12 @@ pub enum ObjectKind {
     /// One page-table page, at any paging level below the root
     /// ([ADR 0023](../../docs/adr/0023-user-threads-and-address-spaces.md)).
     PageTable,
+    /// A range of device registers, made by the kernel, never from Untyped
+    /// ([ADR 0025](../../docs/adr/0025-pci-configuration-access.md)).
+    DeviceRegion,
+    /// One page of a [`DeviceRegion`](Self::DeviceRegion): mappable uncached,
+    /// and only for reading.
+    DeviceFrame,
 }
 
 /// Where a Frame or PageTable capability is mapped
@@ -146,7 +152,10 @@ impl ObjectKind {
             )),
             // A Thread is its kernel stack: four pages (ADR 0023).
             ObjectKind::Thread => Some((16384, 4096)),
-            ObjectKind::Untyped | ObjectKind::CNode => None,
+            ObjectKind::Untyped
+            | ObjectKind::CNode
+            | ObjectKind::DeviceRegion
+            | ObjectKind::DeviceFrame => None,
         }
     }
 }

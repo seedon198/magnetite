@@ -93,13 +93,13 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 
 ## M5: User servers
 
-**Status: in progress** (epic #20). Revoke is done: every capability records its place in the derivation tree, `CNodeRevoke` takes back what was derived, the last capability destroys its object, and a task is reaped through revoke. #162 is done: tasks wait on Notifications, split Untyped memory, and build CNodes, address spaces and threads, so the root task can build and revoke a whole task. The server runtime library is in `libs/server`. Next is the device manager.
+**Status: in progress** (epic #20). Revoke is done: every capability records its place in the derivation tree, `CNodeRevoke` takes back what was derived, the last capability destroys its object, and a task is reaped through revoke. #162 is done: tasks wait on Notifications, split Untyped memory, and build CNodes, address spaces and threads, so the root task can build and revoke a whole task. The server runtime library is in `libs/server`. The device manager lists the PCI devices. Next is a driver as a server.
 
 - [x] Capability revoke: the derivation tree of [ADR 0020](adr/0020-capability-derivation-and-revoke.md) (#156), before any `GRANT` path between tasks
 - [x] Notification wait ([ADR 0022](adr/0022-notification-wait.md)), Untyped splitting, user-created `Thread` and `AddressSpace` objects ([ADR 0023](adr/0023-user-threads-and-address-spaces.md)) (#162)
 - [x] The root task loads and starts a program ([ADR 0024](adr/0024-user-space-loader.md))
 - [x] Server runtime library (`libs/server`): receive loop, capability plumbing
-- [ ] Device manager server; bus enumeration (PCI/PCIe via ECAM), [ADR 0025](adr/0025-pci-configuration-access.md): ECAM is found; the capability and the server are next
+- [x] Device manager; bus enumeration (PCI/PCIe via ECAM), [ADR 0025](adr/0025-pci-configuration-access.md)
 - [ ] Driver-as-server model proven end to end (e.g. serial or a timer server)
 
 ## M6: Devices & network

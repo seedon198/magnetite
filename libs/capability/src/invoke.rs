@@ -138,6 +138,15 @@ pub enum Method {
     ThreadResume,
     /// Stop this Thread wherever it is, its IPC wait included.
     ThreadSuspend,
+    /// Make a DeviceFrame capability, with `READ` and `MAP` only, for the
+    /// page `offset` bytes into this DeviceRegion, installed at `dst` in the
+    /// acting cap space (ADR 0025).
+    DeviceRegionFrame {
+        /// The page-aligned offset into the region.
+        offset: u64,
+        /// Slot to install the capability into.
+        dst: CapId,
+    },
     /// Signal a Notification: OR `bits` into its signal word.
     NotificationSignal {
         /// Bits to set.
@@ -197,6 +206,7 @@ impl Method {
                 ObjectKind::AddressSpace
             }
             Method::FrameUnmap => ObjectKind::Frame,
+            Method::DeviceRegionFrame { .. } => ObjectKind::DeviceRegion,
             Method::ThreadConfigure { .. } | Method::ThreadResume | Method::ThreadSuspend => {
                 ObjectKind::Thread
             }
@@ -220,7 +230,8 @@ impl Method {
             Method::NotificationSignal { .. } => Rights::SEND,
             Method::AddressSpaceMapTable { .. }
             | Method::AddressSpaceMapFrame { .. }
-            | Method::FrameUnmap => Rights::MAP,
+            | Method::FrameUnmap
+            | Method::DeviceRegionFrame { .. } => Rights::MAP,
             Method::ThreadConfigure { .. } | Method::ThreadResume | Method::ThreadSuspend => {
                 Rights::WRITE
             }
@@ -233,7 +244,10 @@ impl Method {
     /// # Errors
     /// [`InvokeError::WrongObject`] or [`InvokeError::InsufficientRights`].
     pub fn authorize(&self, invoked: &Capability<ObjectRef>) -> Result<(), InvokeError> {
-        if invoked.object.kind != self.target_kind() {
+        // A device frame unmaps as a frame does.
+        let device_unmap =
+            matches!(self, Method::FrameUnmap) && invoked.object.kind == ObjectKind::DeviceFrame;
+        if invoked.object.kind != self.target_kind() && !device_unmap {
             return Err(InvokeError::WrongObject);
         }
         if !invoked.allows(self.required_rights()) {
@@ -308,6 +322,30 @@ mod tests {
         assert_eq!(
             m.authorize(&cap(ObjectKind::Untyped, Rights::RETYPE)),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn device_frames_come_from_a_region_with_map() {
+        let m = Method::DeviceRegionFrame {
+            offset: 0,
+            dst: CapId(1),
+        };
+        assert_eq!(m.target_kind(), ObjectKind::DeviceRegion);
+        assert_eq!(m.required_rights(), Rights::MAP);
+        assert_eq!(
+            m.authorize(&cap(ObjectKind::Frame, Rights::ALL)),
+            Err(InvokeError::WrongObject)
+        );
+    }
+
+    #[test]
+    fn a_device_frame_unmaps_like_a_frame_but_is_not_identified() {
+        let device = cap(ObjectKind::DeviceFrame, Rights::READ | Rights::MAP);
+        assert_eq!(Method::FrameUnmap.authorize(&device), Ok(()));
+        assert_eq!(
+            Method::FrameIdentify.authorize(&device),
+            Err(InvokeError::WrongObject)
         );
     }
 

@@ -178,6 +178,7 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── ipc/           # synchronous IPC logic
 │   ├── elf/           # program image validation
 │   ├── acpi/          # finds PCIe configuration space
+│   ├── pci/           # PCI enumeration
 │   ├── loader/        # which pages a program needs
 │   ├── server/        # server runtime: receive loop, program building
 │   ├── sys/           # user-side system calls

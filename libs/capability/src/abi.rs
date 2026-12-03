@@ -266,6 +266,8 @@ pub mod label {
     pub const THREAD_RESUME: u32 = 14;
     /// Thread suspend: no arguments.
     pub const THREAD_SUSPEND: u32 = 15;
+    /// Make a DeviceFrame for one page of a DeviceRegion (`offset`, `dst`).
+    pub const DEVICE_REGION_FRAME: u32 = 16;
 }
 
 /// The ABI code of an object kind.
@@ -280,6 +282,8 @@ pub const fn kind_code(kind: ObjectKind) -> u64 {
         ObjectKind::AddressSpace => 5,
         ObjectKind::Thread => 6,
         ObjectKind::PageTable => 7,
+        ObjectKind::DeviceRegion => 8,
+        ObjectKind::DeviceFrame => 9,
     }
 }
 
@@ -295,6 +299,8 @@ pub const fn kind_from_code(code: u64) -> Option<ObjectKind> {
         5 => ObjectKind::AddressSpace,
         6 => ObjectKind::Thread,
         7 => ObjectKind::PageTable,
+        8 => ObjectKind::DeviceRegion,
+        9 => ObjectKind::DeviceFrame,
         _ => return None,
     })
 }
@@ -437,6 +443,13 @@ pub fn decode_method(info: MessageInfo, mr: [u64; MSG_REGISTERS]) -> Result<Meth
         }
         label::THREAD_RESUME => Method::ThreadResume,
         label::THREAD_SUSPEND => Method::ThreadSuspend,
+        label::DEVICE_REGION_FRAME => {
+            need(2)?;
+            Method::DeviceRegionFrame {
+                offset: mr[0],
+                dst: slot(mr[1])?,
+            }
+        }
         _ => return Err(SysError::InvalidSyscall),
     })
 }
@@ -625,17 +638,17 @@ mod tests {
 
     #[test]
     fn kind_codes_round_trip() {
-        for code in 0..8 {
+        for code in 0..10 {
             let kind = kind_from_code(code).unwrap();
             assert_eq!(kind_code(kind), code);
         }
-        assert_eq!(kind_from_code(8), None);
+        assert_eq!(kind_from_code(10), None);
     }
 
     #[test]
     fn unknown_label_is_invalid_syscall() {
         assert_eq!(msg(0, 4, [0; 4]), Err(SysError::InvalidSyscall));
-        assert_eq!(msg(16, 4, [0; 4]), Err(SysError::InvalidSyscall));
+        assert_eq!(msg(17, 4, [0; 4]), Err(SysError::InvalidSyscall));
     }
 
     #[test]
@@ -734,5 +747,31 @@ mod tests {
             SysError::OutOfMemory
         );
         assert_eq!(SysError::from(InvokeError::Again), SysError::Again);
+    }
+
+    #[test]
+    fn device_kinds_have_codes_and_cannot_be_retyped() {
+        for (kind, code) in [(ObjectKind::DeviceRegion, 8), (ObjectKind::DeviceFrame, 9)] {
+            assert_eq!(kind_code(kind), code);
+            assert_eq!(kind_from_code(code), Some(kind));
+            assert_eq!(kind.fixed_layout(), None);
+            let retype = msg(label::UNTYPED_RETYPE, 3, [code, 1, 4, 0]);
+            assert_eq!(retype, Err(SysError::Unsupported));
+        }
+    }
+
+    #[test]
+    fn decodes_a_device_frame_request() {
+        assert_eq!(
+            msg(label::DEVICE_REGION_FRAME, 2, [0x8000, 4, 0, 0]),
+            Ok(Method::DeviceRegionFrame {
+                offset: 0x8000,
+                dst: CapId(4)
+            })
+        );
+        assert_eq!(
+            msg(label::DEVICE_REGION_FRAME, 1, [0, 0, 0, 0]),
+            Err(SysError::InvalidSyscall)
+        );
     }
 }

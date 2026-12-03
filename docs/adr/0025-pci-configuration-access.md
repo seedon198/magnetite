@@ -54,6 +54,14 @@ Options 1 and A, **read-only**.
   ([ADR 0024](0024-user-space-loader.md)) and gives the region. It reports
   each function's vendor, device and class.
 
+*As built:*
+- A `DeviceFrame` capability can be copied and transferred like a Frame's (a
+  copy starts unmapped), but not minted.
+- The region starts at the first bus ECAM decodes, and the device manager
+  counts buses from there.
+- The device manager also holds its own address space and CNode, to map one
+  page at a time.
+
 ## Consequences
 
 - No task can reconfigure a device or start DMA.

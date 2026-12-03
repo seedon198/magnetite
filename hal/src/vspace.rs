@@ -71,6 +71,16 @@ fn of_kind(obj: ObjectRef, kind: ObjectKind) -> u64 {
     obj.phys
 }
 
+/// The page a leaf entry may name: RAM's, or a device's.
+fn leaf_page(obj: ObjectRef) -> u64 {
+    assert!(
+        matches!(obj.kind, ObjectKind::Frame | ObjectKind::DeviceFrame),
+        "vspace: {:#x} mapped as a page",
+        obj.phys
+    );
+    obj.phys
+}
+
 fn user_page(vaddr: u64) -> Result<(), VspaceError> {
     if !vaddr.is_multiple_of(4096) || vaddr >= USER_TOP {
         return Err(VspaceError::BadAddress);
@@ -171,7 +181,7 @@ pub fn map_frame(
     hhdm: u64,
 ) -> Result<(), VspaceError> {
     let root = of_kind(root, ObjectKind::AddressSpace);
-    let frame = of_kind(frame, ObjectKind::Frame);
+    let frame = leaf_page(frame);
     user_page(vaddr)?;
     let (tables, found) = walk(root, vaddr, hhdm);
     if found < 4 {
@@ -192,7 +202,7 @@ pub fn map_frame(
 /// `frame`, and flush it from the TLB. Returns whether it did.
 pub fn unmap_frame(root: ObjectRef, vaddr: u64, frame: ObjectRef, hhdm: u64) -> bool {
     let root = of_kind(root, ObjectKind::AddressSpace);
-    let frame = of_kind(frame, ObjectKind::Frame);
+    let frame = leaf_page(frame);
     let (tables, found) = walk(root, vaddr, hhdm);
     if found < 4 {
         return false;

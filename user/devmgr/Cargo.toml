@@ -1,0 +1,18 @@
+[package]
+name = "user-devmgr"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Magnetite user program: the device manager (ADR 0025)."
+publish = false
+
+[[bin]]
+name = "devmgr"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+pci = { path = "../../libs/pci" }
+sys = { path = "../../libs/sys" }

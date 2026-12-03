@@ -161,9 +161,12 @@ pub struct Bootstrap {
     kept: u16,
 }
 
-/// Slots in a task's keeper CNode: the originals of its CNode, its Untyped
-/// and its own address space.
-const KEEPER_SLOTS: usize = 3;
+/// Slots in a task's keeper CNode: the originals of its CNode, its Untyped,
+/// its own address space and the configuration space.
+const KEEPER_SLOTS: usize = 4;
+
+/// The root task's slot for PCIe configuration space (ADR 0025).
+const ROOT_DEVICES: CapId = CapId(63);
 
 /// The root task's slot for its own address space (ADR 0023).
 const ROOT_SPACE: CapId = CapId(5);
@@ -253,6 +256,15 @@ pub fn bootstrap_root(t: ThreadId, console: SlotRef, image: &[u8]) -> Result<Boo
         mdb::copy(r, at, r.slot(t, ROOT_SPACE)?, Rights::MAP | Rights::READ)
     })
     .expect("task: root's address space slot");
+    // The configuration space, if the machine has one (ADR 0025).
+    if let Some(region) = crate::pci::region() {
+        cspace::with(|r| {
+            let at = SlotRef::new(kept, 3);
+            mdb::insert_root(r, at, Capability::new(region, Rights::ALL))?;
+            mdb::copy(r, at, r.slot(t, ROOT_DEVICES)?, Rights::MAP)
+        })
+        .expect("task: root's configuration space slot");
+    }
     Ok(boot)
 }
 
@@ -379,6 +391,8 @@ fn fault_demo(fault: &[u8]) {
 
 /// Where the root task maps a frame in the address space it builds.
 const ROOT_MAPPED: u64 = 0x4000_1000;
+/// Where the root task leaves a device page mapped, in its own space.
+const ROOT_DEVICE_AT: u64 = 0x5000_3000;
 /// The slot the root task retypes an Endpoint into.
 const ENDPOINT: CapId = CapId(7);
 /// The holder: a kernel thread standing in for a server the root task
@@ -482,6 +496,19 @@ fn root_demo(console: SlotRef, root: &[u8]) {
         at(ROOT_MAPPED + PAGE).is_none(),
         "task: an unmapped frame stayed mapped"
     );
+    // The device page root left mapped (ADR 0025): read-only, never
+    // executable, uncached, and inside the configuration space.
+    let device = cspace::with(|r| r.lookup(ROOT, CapId(52))).expect("task: root's device frame");
+    let own = cspace::with(|r| r.lookup(ROOT, ROOT_SPACE)).expect("task: root's space");
+    let (phys, flags) = hal::vspace::translate(own.object, ROOT_DEVICE_AT, hhdm)
+        .expect("task: root's device page is mapped");
+    assert_eq!(phys, device.object.phys, "task: the wrong page is mapped");
+    assert!(
+        !flags.contains(Flags::WRITABLE)
+            && flags.contains(Flags::NO_EXECUTE)
+            && flags.contains(Flags::NO_CACHE),
+        "task: a device page is writable, executable or cached"
+    );
     assert_eq!(
         crate::vspace::live(),
         2,
@@ -546,6 +573,6 @@ fn root_demo(console: SlotRef, root: &[u8]) {
     );
     assert_eq!(free_frames(), before, "task: the root task leaked frames");
     crate::info!(
-        "task: root task confined to 5 capabilities; console via IPC; all memory reclaimed"
+        "task: root task confined to its capabilities; console via IPC; all memory reclaimed"
     );
 }

@@ -1,0 +1,8 @@
+[package]
+name = "pci"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure PCIe enumeration over configuration space (no unsafe, host-testable)."
+publish = false

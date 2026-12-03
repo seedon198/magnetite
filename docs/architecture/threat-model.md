@@ -66,6 +66,13 @@ powerful, not unconfined.
 - Contributions are expected to respect this boundary; see
   [CONTRIBUTING.md](../../CONTRIBUTING.md) and [SECURITY.md](../../SECURITY.md).
 
+## Device access
+
+No task can write a device register or PCI configuration space
+([ADR 0025](../adr/0025-pci-configuration-access.md)): device pages are
+mapped read-only and uncached, so no task can move a device's registers or
+enable bus mastering. Write access waits for a decision on DMA.
+
 ## Out of scope (currently)
 
 - Physical attacks (DMA/Thunderbolt, cold boot, evil maid) beyond basic IOMMU
