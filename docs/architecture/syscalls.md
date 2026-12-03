@@ -175,3 +175,8 @@ that depends on `libs/sys` and names its entry with `sys::entry!(main)`.
 so the loader maps each with exactly its permissions and never writable and
 executable at once. The kernel validates the file with `libs/elf` before
 mapping anything.
+
+The root task can load a program too
+([ADR 0024](../adr/0024-user-space-loader.md)): `xtask` embeds `user/hello`
+in it, and `libs/loader` maps the image into an address space the root task
+builds from its own memory, after the same `libs/elf` checks.

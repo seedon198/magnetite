@@ -21,6 +21,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **The root task loads programs**
+  ([ADR 0024](docs/adr/0024-user-space-loader.md)): a pure, host-tested
+  `loader` crate turns an ELF image into pages, and the root task loads the
+  embedded `hello` program from its own memory, starts it and revokes it.
 - **The capability derivation tree** (#156,
   [ADR 0020](docs/adr/0020-capability-derivation-and-revoke.md)): every
   capability records the one it was derived from (copy, mint, retype and IPC
