@@ -104,6 +104,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "uart"
+version = "0.0.1"
+
+[[package]]
 name = "user-devmgr"
 version = "0.0.1"
 dependencies = [
@@ -133,6 +137,15 @@ dependencies = [
  "loader",
  "server",
  "sys",
+]
+
+[[package]]
+name = "user-serial"
+version = "0.0.1"
+dependencies = [
+ "server",
+ "sys",
+ "uart",
 ]
 
 [[package]]

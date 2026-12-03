@@ -38,6 +38,47 @@ pub enum ObjectKind {
     /// One page of a [`DeviceRegion`](Self::DeviceRegion): mappable uncached,
     /// and only for reading.
     DeviceFrame,
+    /// A range of I/O ports, made by the kernel
+    /// ([ADR 0026](../../docs/adr/0026-io-port-capability.md)). Its "address"
+    /// is an [`IoRange`], not memory.
+    IoPort,
+}
+
+/// The ports an [`IoPort`](ObjectKind::IoPort) object covers, packed into its
+/// [`ObjectRef`]'s address word with the top bit set, so that no range of
+/// physical memory ever contains it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IoRange {
+    /// The first port.
+    pub base: u16,
+    /// How many ports.
+    pub count: u16,
+}
+
+impl IoRange {
+    const TAG: u64 = 1 << 63;
+
+    /// The address word.
+    #[must_use]
+    pub const fn pack(self) -> u64 {
+        Self::TAG | (self.count as u64) << 16 | self.base as u64
+    }
+
+    /// The range in an address word [`pack`](Self::pack) made.
+    #[must_use]
+    pub const fn unpack(word: u64) -> Self {
+        Self {
+            base: word as u16,
+            count: (word >> 16) as u16,
+        }
+    }
+
+    /// The port `offset` into the range, or `None` outside it.
+    #[must_use]
+    pub fn port(self, offset: u64) -> Option<u16> {
+        let offset = u16::try_from(offset).ok()?;
+        (offset < self.count).then(|| self.base.checked_add(offset))?
+    }
 }
 
 /// Where a Frame or PageTable capability is mapped
@@ -155,7 +196,8 @@ impl ObjectKind {
             ObjectKind::Untyped
             | ObjectKind::CNode
             | ObjectKind::DeviceRegion
-            | ObjectKind::DeviceFrame => None,
+            | ObjectKind::DeviceFrame
+            | ObjectKind::IoPort => None,
         }
     }
 }
@@ -321,6 +363,21 @@ impl Untyped {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_range_round_trips_and_bounds_its_offsets() {
+        let com2 = IoRange {
+            base: 0x2f8,
+            count: 8,
+        };
+        assert_eq!(IoRange::unpack(com2.pack()), com2);
+        // Far from any physical address, so it never looks like one.
+        assert!(com2.pack() >= 1 << 63);
+        assert_eq!(com2.port(0), Some(0x2f8));
+        assert_eq!(com2.port(7), Some(0x2ff));
+        assert_eq!(com2.port(8), None);
+        assert_eq!(com2.port(u64::MAX), None);
+    }
 
     #[test]
     fn allocate_advances_watermark_and_aligns() {

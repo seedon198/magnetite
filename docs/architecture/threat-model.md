@@ -72,6 +72,9 @@ No task can write a device register or PCI configuration space
 ([ADR 0025](../adr/0025-pci-configuration-access.md)): device pages are
 mapped read-only and uncached, so no task can move a device's registers or
 enable bus mastering. Write access waits for a decision on DMA.
+The one device a task can drive is COM2, through eight I/O ports checked on
+every access; a serial port cannot reach memory
+([ADR 0026](../adr/0026-io-port-capability.md)).
 
 ## Out of scope (currently)
 

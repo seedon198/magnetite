@@ -36,6 +36,8 @@ PANIC_MARKER="KERNEL PANIC"
 EXPECTED_WARNINGS='^$'
 ISO="build/kernel.iso"
 LOG="build/serial-${MODE}.log"
+# COM2, which only the serial driver in user space writes (ADR 0026).
+COM2="build/serial-${MODE}-com2.log"
 TIMEOUT_SECS="${BOOT_TEST_TIMEOUT:-60}"
 
 if [[ ! -f "$ISO" ]]; then
@@ -53,7 +55,7 @@ if [[ "$MODE" == uefi-nopit ]]; then
     EXPECTED_WARNINGS='^\[WARN\] lapic: timer start failed: CalibrationFailed$'
 fi
 
-qemu_args=(-M "$MACHINE" -cpu qemu64,+smep,+smap -m 256M -cdrom "$ISO" -serial "file:$LOG" -display none -no-reboot)
+qemu_args=(-M "$MACHINE" -cpu qemu64,+smep,+smap -m 256M -cdrom "$ISO" -serial "file:$LOG" -serial "file:$COM2" -display none -no-reboot)
 
 case "$MODE" in
     bios)
@@ -88,6 +90,7 @@ case "$MODE" in
 esac
 
 : > "$LOG"
+: > "$COM2"
 echo "boot-test[$MODE]: booting $ISO ..."
 qemu-system-x86_64 "${qemu_args[@]}" &
 qpid=$!
@@ -110,6 +113,8 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
     for m in "${MARKERS[@]}"; do
         grep -qE "$m" "$LOG" 2>/dev/null || found=0
     done
+    # Not anchored: firmware may leave terminal escapes on the same line.
+    grep -aq 'serial: hello from user space' "$COM2" 2>/dev/null || found=0
     if [[ "$found" -eq 1 ]]; then
         unexpected="$(tr -d '\r' < "$LOG" | grep -E '^\[(WARN|ERROR)\]' | grep -vE "$EXPECTED_WARNINGS" || true)"
         if [[ -n "$unexpected" ]]; then

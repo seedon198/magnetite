@@ -136,6 +136,7 @@ budget and cannot exhaust kernel memory.
 | `Thread` | a schedulable context | 16 KiB, its kernel stack, and a thread slot | retyped, configured, started and stopped by tasks (ADR 0023) |
 | `DeviceRegion` | a range of device registers | none: device memory | made by the kernel for PCIe configuration space ([ADR 0025](../adr/0025-pci-configuration-access.md)) |
 | `DeviceFrame` | one page of a region | none: device memory | mapped uncached and read-only |
+| `IoPort` | a range of I/O ports | none | made by the kernel for COM2 ([ADR 0026](../adr/0026-io-port-capability.md)); read and written a byte at a time |
 
 Each kind's storage `(size, align)` comes from `ObjectKind::fixed_layout` (or
 `cnode_bytes` for a CNode).

@@ -384,6 +384,7 @@ fn task_checks() -> bool {
 /// The program root loads (ADR 0024), embedded by `build.rs`.
 const HELLO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
 const DEVMGR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devmgr.elf"));
+const SERIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial.elf"));
 
 /// Slots for it: its Untyped, CNode, space, Thread and the Notification it
 /// signals; its frames and tables take the slots from `H_FREE` on.
@@ -447,7 +448,7 @@ fn start(image: &[u8], caps: &[(u64, u64, sys::Rights)]) -> bool {
         .and(from(ObjectKind::AddressSpace, H_SPACE))
         .and(from(ObjectKind::Thread, H_THREAD));
     ok &= check("make its CNode, space and Thread", made, Ok(()));
-    let mut slots = Slots::new(H_FREE, sys::DEVICES);
+    let mut slots = Slots::new(H_FREE, sys::COM2);
     let mut child = Builder {
         kernel: &mut Syscalls,
         slots: &mut slots,
@@ -538,6 +539,96 @@ fn devmgr_checks() -> bool {
         settle();
     }
     ok & stop_program()
+}
+
+/// The serial driver (ADR 0026): given COM2's ports and an endpoint, it
+/// sends a line the boot test reads from COM2, and stops when revoked.
+fn serial_checks() -> bool {
+    let endpoint = [kind_code(ObjectKind::Endpoint), 1, H_SERVE];
+    let made = sys::invoke(UNTYPED, label::UNTYPED_RETYPE, &endpoint);
+    let mut ok = check("an endpoint for the serial driver", made, Ok(()));
+    let started = start(
+        SERIAL,
+        &[
+            (H_DONE, 1, sys::Rights::SEND),
+            (H_SERVE, 2, sys::Rights::RECV),
+            (CONSOLE, CONSOLE, sys::Rights::SEND),
+            (sys::COM2, 4, sys::Rights::READ | sys::Rights::WRITE),
+        ],
+    );
+    ok &= started;
+    if started {
+        // 1 when it is ready, 2 if the machine has no COM2.
+        match sys::wait(H_DONE) {
+            Ok(2) => say(format_args!("root: no COM2; the serial driver left")),
+            ready => ok &= send_through_driver(ready),
+        }
+        settle();
+    }
+    ok & stop_program()
+}
+
+/// Send a line through the serial driver, then take its endpoint.
+fn send_through_driver(ready: Result<u64, SysError>) -> bool {
+    let ready = ready.and_then(|bits| match bits {
+        1 => Ok(()),
+        _ => Err(SysError::InvalidSyscall),
+    });
+    let mut ok = check("the serial driver is ready", ready, Ok(()));
+    if !ok {
+        return false;
+    }
+    let line = b"serial: hello from user space\n";
+    let mut mr = [0u64; 4];
+    for (i, b) in line.iter().enumerate() {
+        mr[i / 8] |= u64::from(*b) << (8 * (i % 8));
+    }
+    let info = MessageInfo::new(line.len() as u32, 4, 0);
+    let sent = sys::call(H_SERVE, info, mr, sys::NO_SLOT).and_then(|r| {
+        match r.mr[0] == line.len() as u64 {
+            true => Ok(()),
+            false => Err(SysError::InvalidSyscall),
+        }
+    });
+    ok &= check("send a line through it", sent, Ok(()));
+    let taken = sys::revoke(sys::CNODE, H_SERVE)
+        .and_then(|()| sys::invoke(sys::CNODE, label::CNODE_DELETE, &[H_SERVE]).map(|_| ()));
+    ok &= check("take its endpoint", taken, Ok(()));
+    ok &= bits("its loop ended with Revoked", H_DONE, 0x100);
+    ok
+}
+
+/// A free slot for a copy of the port capability.
+const PORT_COPY: u64 = 50;
+
+/// The port capability's limits (ADR 0026).
+fn port_checks() -> bool {
+    let read = |slot, offset| sys::invoke(slot, label::IO_PORT_READ, &[offset]);
+    let mut ok = check(
+        "read past the port range",
+        read(sys::COM2, 8),
+        Err(SysError::Unsupported),
+    );
+    let only_read = u64::from(sys::Rights::READ.bits());
+    let args = [sys::COM2, PORT_COPY, only_read];
+    let copy = sys::invoke(sys::CNODE, label::CNODE_COPY, &args);
+    ok &= check("copy the ports to read only", copy, Ok(()));
+    let write = sys::invoke(PORT_COPY, label::IO_PORT_WRITE, &[7, 0]);
+    ok &= check(
+        "write through the copy",
+        write,
+        Err(SysError::InsufficientRights),
+    );
+    ok &= check("read through it", read(PORT_COPY, 5), Ok(()));
+    let gone = sys::revoke(sys::CNODE, sys::COM2);
+    ok &= check("revoke the ports", gone, Ok(()));
+    let after = read(PORT_COPY, 5);
+    ok &= check(
+        "read through the revoked copy",
+        after,
+        Err(SysError::InvalidCap),
+    );
+    ok
 }
 
 /// Slots for device frames (free once the program's Untyped is revoked), and
@@ -741,7 +832,7 @@ fn address_space_checks() -> bool {
 
 fn main() -> ! {
     say(format_args!(
-        "root: hello from ring 3; slots 0 null, 1 CNode, 2 Untyped 256 KiB, 3 console, 5 its address space, 63 PCI configuration"
+        "root: hello from ring 3; slots 0 null, 1 CNode, 2 Untyped 256 KiB, 3 console, 5 its address space, 62 COM2, 63 PCI configuration"
     ));
     let mut ok = true;
 
@@ -810,6 +901,8 @@ fn main() -> ! {
     ok &= task_checks();
     ok &= program_checks();
     ok &= devmgr_checks();
+    ok &= serial_checks();
+    ok &= port_checks();
     ok &= device_checks();
 
     // More arguments than the ABI carries are refused, not truncated (#135).
