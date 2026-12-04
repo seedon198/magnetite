@@ -51,3 +51,34 @@ fn decodes_a_fault_record() {
     assert!(!Fault::decode(0, high | (1 << 62)).unwrap().write);
     assert_eq!(Fault::decode(0x1000, high & !(1 << 63)), None);
 }
+
+#[test]
+fn reads_which_features_the_unit_has() {
+    let both = Capabilities::new(0, (1 << 1) | (1 << 3));
+    assert!(both.queued_invalidation() && both.interrupt_remapping());
+    let neither = Capabilities::new(0, 0);
+    assert!(!neither.queued_invalidation() && !neither.interrupt_remapping());
+}
+
+#[test]
+fn encodes_the_invalidation_descriptors() {
+    assert_eq!(Descriptor::CONTEXTS, Descriptor { low: 0x11, high: 0 });
+    assert_eq!(Descriptor::IOTLB, Descriptor { low: 0xd2, high: 0 });
+    assert_eq!(Descriptor::INTERRUPTS, Descriptor { low: 0x4, high: 0 });
+    assert_eq!(
+        Descriptor::wait(0x1234_5000, 7),
+        Descriptor {
+            low: (7 << 32) | 0x25,
+            high: 0x1234_5000,
+        }
+    );
+}
+
+#[test]
+fn enabling_interrupt_remapping_leaves_the_old_format_off() {
+    let status = TRANSLATION | COMPATIBILITY_FORMAT;
+    assert_eq!(
+        command(status, INTERRUPT_REMAPPING, COMPATIBILITY_FORMAT),
+        TRANSLATION | INTERRUPT_REMAPPING
+    );
+}

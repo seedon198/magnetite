@@ -130,7 +130,7 @@ jobs:
       matrix:
         # `uefi-release` boots the release-profile kernel (#141): optimizer-only
         # bugs, such as asm register allocation, show up only there.
-        mode: [bios, uefi, uefi-nopit, uefi-release, uefi-noiommu]
+        mode: [bios, uefi, uefi-nopit, uefi-release, uefi-noiommu, uefi-nointremap]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

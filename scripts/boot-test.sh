@@ -22,9 +22,11 @@
 #
 # Every mode but one boots with an Intel IOMMU and QEMU's `edu` device, and
 # requires the kernel to block a DMA `edu` attempts (ADR 0028).
-# `uefi-noiommu` boots a machine without one.
+# It must also block an interrupt `edu` raises and call devices confined
+# (ADR 0029). `uefi-nointremap` boots an IOMMU without interrupt remapping,
+# where devices are not confined, and `uefi-noiommu` a machine without one.
 #
-# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu>
+# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu|uefi-nointremap>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -65,8 +67,18 @@ qemu_args=(-M "$MACHINE" -cpu qemu64,+smep,+smap -m 256M -cdrom "$ISO" -serial "
 if [[ "$MODE" == uefi-noiommu ]]; then
     MARKERS+=('^\[INFO\] iommu: none; no DMA capability will be given out')
 else
+    intremap=on
+    if [[ "$MODE" == uefi-nointremap ]]; then
+        intremap=off
+        MARKERS+=('^\[INFO\] iommu: devices are not confined')
+    else
+        MARKERS+=(
+            '^\[INFO\] iommu: blocked a test interrupt'
+            '^\[INFO\] iommu: devices are confined'
+        )
+    fi
     # The IOMMU must come before the devices it translates.
-    qemu_args+=(-device intel-iommu,intremap=off -device edu)
+    qemu_args+=(-device "intel-iommu,intremap=$intremap" -device edu)
     MARKERS+=(
         '^\[INFO\] iommu: translation on, all DMA blocked'
         '^\[INFO\] iommu: blocked a test DMA'
@@ -77,7 +89,7 @@ case "$MODE" in
     bios)
         qemu_args+=(-boot d)
         ;;
-    uefi | uefi-nopit | uefi-noiommu)
+    uefi | uefi-nopit | uefi-noiommu | uefi-nointremap)
         ovmf=""
         for cand in \
             /usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -100,7 +112,7 @@ case "$MODE" in
         qemu_args+=(-drive "if=pflash,unit=0,format=raw,file=${ovmf},readonly=on")
         ;;
     *)
-        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu>" >&2
+        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu|uefi-nointremap>" >&2
         exit 2
         ;;
 esac

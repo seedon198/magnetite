@@ -37,6 +37,7 @@ accepted** - ADRs record the outcome of that discussion, they don't replace it.
 | [0026](0026-io-port-capability.md) | An I/O port capability, and a serial driver in user space | Accepted |
 | [0027](0027-root-server.md) | A root server that stays, and boot checks in a task of their own | Accepted |
 | [0028](0028-iommu-default-deny.md) | An Intel IOMMU that blocks all DMA by default | Accepted |
+| [0029](0029-interrupt-remapping.md) | Interrupt remapping that blocks every device interrupt | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, and
 open a PR labelled `adr`.

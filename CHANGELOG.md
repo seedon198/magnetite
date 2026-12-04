@@ -21,6 +21,11 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **Device interrupts are blocked**
+  ([ADR 0029](docs/adr/0029-interrupt-remapping.md)): VT-d interrupt remapping
+  is on with an empty table, and all invalidation goes through the unit's
+  queue. The kernel calls devices confined only when both DMA and interrupts
+  are blocked.
 - **DMA is blocked by default**
   ([ADR 0028](docs/adr/0028-iommu-default-deny.md)): the kernel finds Intel
   VT-d through the ACPI DMAR table and turns translation on with nothing
