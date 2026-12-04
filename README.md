@@ -28,11 +28,11 @@
 > [!WARNING]
 > **Pre-alpha.** Magnetite boots on x86-64 (UEFI and BIOS) in QEMU with its own
 > CPU tables, memory management and hardening, a capability model, threads,
-> synchronous IPC, and its first user programs: separately built tasks running
-> in ring 3, confined to the capabilities they are given
-> ([v0.4.0](https://github.com/seedon198/magnetite/releases/tag/v0.4.0), M4
-> complete). M5, user-space servers, is in progress; the security tooling is
-> still ahead.
+> synchronous IPC, and user-space servers: a root server keeps a device
+> manager and a serial driver running in ring 3, each confined to the
+> capabilities it is given
+> ([v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0), M5
+> complete). Network drivers and the security tooling are still ahead.
 > For authorized security research and testing only.
 
 <p align="center">
@@ -161,8 +161,8 @@ cargo xtask run        # build the ISO and boot it in QEMU (serial on your termi
 | **M2** Memory & isolation | Frame allocator, own page tables, W^X, KASLR, guard pages | ✅ [v0.2.0](https://github.com/seedon198/magnetite/releases/tag/v0.2.0) |
 | **M3** Capabilities | Capability spaces, Untyped and retype, invocation | ✅ [v0.3.0](https://github.com/seedon198/magnetite/releases/tag/v0.3.0) |
 | **M4** Scheduling & IPC | Threads, preemption, ring 3, synchronous IPC | ✅ [v0.4.0](https://github.com/seedon198/magnetite/releases/tag/v0.4.0) |
-| **M5** User servers | First user-space server and device manager over IPC | in progress |
-| **M6** Devices & network | virtio and real NIC drivers as servers, network stack | planned |
+| **M5** User servers | First user-space server and device manager over IPC | ✅ [v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0) |
+| **M6** Devices & network | virtio and real NIC drivers as servers, network stack | next |
 | **M7** Security runtime | Embedded scripting runtime and the first native tools | planned |
 
 Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).

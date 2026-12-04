@@ -19,6 +19,16 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
+M5: user servers. A root server starts a device manager, which lists the PCI
+devices, and a serial driver on COM2, and both keep running after boot. Under
+them: capability revoke through a derivation tree, Notification wait, Untyped
+splitting, user-built CNodes, address spaces and threads, a program loader in
+user space, a server runtime library, read-only PCIe configuration space and
+an I/O port capability. Verified in QEMU only. A server that crashes stays
+down.
+
 ### Added
 
 - **A root server** ([ADR 0027](docs/adr/0027-root-server.md)): `user/root`
@@ -760,6 +770,7 @@ that reaches the kernel and prints over serial in QEMU.
   runs it for both BIOS and UEFI (BIOS boot is now covered on Linux runners).
   Serial logs are uploaded as artifacts. **M0 complete.**
 
+[0.5.0]: https://github.com/seedon198/magnetite/releases/tag/v0.5.0
 [0.4.0]: https://github.com/seedon198/magnetite/releases/tag/v0.4.0
 [0.3.0]: https://github.com/seedon198/magnetite/releases/tag/v0.3.0
 [0.2.0]: https://github.com/seedon198/magnetite/releases/tag/v0.2.0
