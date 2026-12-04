@@ -14,8 +14,9 @@ the same PR, and a release that closes a milestone marks its status line.
 | M2 Memory & isolation | done, [v0.2.0](https://github.com/seedon198/magnetite/releases/tag/v0.2.0) |
 | M3 Capabilities | done, [v0.3.0](https://github.com/seedon198/magnetite/releases/tag/v0.3.0) |
 | M4 Scheduling & userspace | done, [v0.4.0](https://github.com/seedon198/magnetite/releases/tag/v0.4.0) |
-| M5 User servers | next |
-| M6 to M7 | planned |
+| M5 User servers | done, [v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0) |
+| M6 Devices & network | next |
+| M7 Security runtime & tools | planned |
 
 Two themes run through every milestone:
 
@@ -93,7 +94,7 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 
 ## M5: User servers
 
-**Status: in progress** (epic #20). Revoke is done: every capability records its place in the derivation tree, `CNodeRevoke` takes back what was derived, the last capability destroys its object, and a task is reaped through revoke. #162 is done: tasks wait on Notifications, split Untyped memory, and build CNodes, address spaces and threads, so a task can build and revoke a whole task. The server runtime library is in `libs/server`. The device manager lists the PCI devices. A serial driver runs as a server, and a root server keeps both running.
+**Status: done** ([v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0), epic #20). Revoke is done: every capability records its place in the derivation tree, `CNodeRevoke` takes back what was derived, the last capability destroys its object, and a task is reaped through revoke. #162 is done: tasks wait on Notifications, split Untyped memory, and build CNodes, address spaces and threads, so a task can build and revoke a whole task. The server runtime library is in `libs/server`. The device manager lists the PCI devices. A serial driver runs as a server, and a root server keeps both running.
 
 - [x] Capability revoke: the derivation tree of [ADR 0020](adr/0020-capability-derivation-and-revoke.md) (#156), before any `GRANT` path between tasks
 - [x] Notification wait ([ADR 0022](adr/0022-notification-wait.md)), Untyped splitting, user-created `Thread` and `AddressSpace` objects ([ADR 0023](adr/0023-user-threads-and-address-spaces.md)) (#162)
@@ -105,7 +106,7 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 
 ## M6: Devices & network
 
-**Status: planned.**
+**Status: next.**
 
 - [ ] virtio drivers (net, block) as servers - QEMU bring-up
 - [ ] Real NIC drivers (Intel e1000e / Realtek) for generic laptops
