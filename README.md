@@ -162,7 +162,7 @@ cargo xtask run        # build the ISO and boot it in QEMU (serial on your termi
 | **M3** Capabilities | Capability spaces, Untyped and retype, invocation | ✅ [v0.3.0](https://github.com/seedon198/magnetite/releases/tag/v0.3.0) |
 | **M4** Scheduling & IPC | Threads, preemption, ring 3, synchronous IPC | ✅ [v0.4.0](https://github.com/seedon198/magnetite/releases/tag/v0.4.0) |
 | **M5** User servers | First user-space server and device manager over IPC | ✅ [v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0) |
-| **M6** Devices & network | virtio and real NIC drivers as servers, network stack | next |
+| **M6** Devices & network | virtio and real NIC drivers as servers, network stack | in progress |
 | **M7** Security runtime | Embedded scripting runtime and the first native tools | planned |
 
 Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
@@ -181,7 +181,8 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── pci/           # PCI enumeration
 │   ├── uart/          # 16550 serial driver logic
 │   ├── vtd/           # Intel VT-d register encodings
-│   ├── virtio/        # virtio disk driver logic
+│   ├── virtio/        # virtio disk and network driver logic
+│   ├── driver/        # what the virtio driver servers share
 │   ├── loader/        # which pages a program needs
 │   ├── server/        # server runtime: receive loop, program building
 │   ├── sys/           # user-side system calls

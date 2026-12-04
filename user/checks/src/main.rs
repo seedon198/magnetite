@@ -1182,7 +1182,7 @@ fn main() -> ! {
     for (slot, what) in [
         (0, "invoke slot 0"),
         (30, "invoke empty slot 30"),
-        (64, "invoke slot 64"),
+        (128, "invoke slot 128"),
     ] {
         let r = sys::invoke(slot, label::NOTIFICATION_SIGNAL, &[1]);
         ok &= check(what, r, Err(SysError::InvalidCap));

@@ -21,6 +21,14 @@ name = "capability"
 version = "0.0.1"
 
 [[package]]
+name = "driver"
+version = "0.0.1"
+dependencies = [
+ "sys",
+ "virtio",
+]
+
+[[package]]
 name = "elf"
 version = "0.0.1"
 
@@ -133,6 +141,7 @@ dependencies = [
 name = "user-disk"
 version = "0.0.1"
 dependencies = [
+ "driver",
  "server",
  "sys",
  "virtio",
@@ -154,9 +163,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-net"
+version = "0.0.1"
+dependencies = [
+ "driver",
+ "server",
+ "sys",
+ "virtio",
+]
+
+[[package]]
 name = "user-root"
 version = "0.0.1"
 dependencies = [
+ "driver",
  "pci",
  "server",
  "sys",

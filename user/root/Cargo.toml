@@ -16,5 +16,6 @@ bench = false
 [dependencies]
 pci = { path = "../../libs/pci" }
 virtio = { path = "../../libs/virtio" }
+driver = { path = "../../libs/driver" }
 server = { path = "../../libs/server" }
 sys = { path = "../../libs/sys" }

@@ -113,7 +113,7 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 - [x] Claim a PCI device and reach its registers ([ADR 0030](adr/0030-pci-device-capability.md))
 - [x] DMA mappings for a claimed device (ADR 0030)
 - [x] A virtio disk driver as a server ([ADR 0031](adr/0031-virtio-blk-server.md))
-- [ ] A virtio network driver as a server - QEMU bring-up
+- [x] A virtio network driver as a server ([ADR 0032](adr/0032-virtio-net-server.md))
 - [ ] Real NIC drivers (Intel e1000e / Realtek) for generic laptops
 - [ ] NVMe and xHCI (USB) drivers as servers
 - [ ] **Sandboxed** network stack (Ethernet/ARP/IPv4/IPv6/TCP/UDP) in a server

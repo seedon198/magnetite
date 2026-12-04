@@ -162,7 +162,7 @@ its last capability was deleted or revoked.
 Two programs are built separately and loaded from Limine boot modules
 ([ADR 0027](../adr/0027-root-server.md)): `user/checks`, run first and then
 reclaimed, and `user/root`, the root server, which stays. Each starts with a
-64-slot CNode holding exactly:
+128-slot CNode holding exactly:
 
 | Slot | Capability | Rights |
 |---|---|---|

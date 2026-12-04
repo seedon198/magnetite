@@ -26,6 +26,11 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **A network driver in user space**
+  ([ADR 0032](docs/adr/0032-virtio-net-server.md)): a virtio-net server that
+  sends and receives Ethernet frames by polling. The boot tests have it ask
+  QEMU's gateway for its address and check a capture taken outside the
+  machine. The first programs now have 128 capability slots.
 - **A disk driver in user space**
   ([ADR 0031](docs/adr/0031-virtio-blk-server.md)): a virtio-blk server that
   the root server hands one device. It reads and writes sectors through a page
