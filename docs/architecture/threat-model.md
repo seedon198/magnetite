@@ -82,9 +82,13 @@ every access; a serial port cannot reach memory
 On a machine with an Intel IOMMU, the kernel turns it on with nothing mapped,
 so no device can reach memory
 ([ADR 0028](../adr/0028-iommu-default-deny.md)). DMA is open until that point
-in boot. Reserved ranges the firmware asks for are blocked too. Interrupts are
-not remapped. On a machine without one (or with only an AMD IOMMU), devices
-are not blocked, and no capability that allows DMA may be given out.
+in boot. Reserved ranges the firmware asks for are blocked too. Interrupt
+remapping is turned on with an empty table, so no device can interrupt the CPU
+through the IOMMU ([ADR 0029](../adr/0029-interrupt-remapping.md)). Blocking
+the compatibility interrupt format rests on the VT-d specification; boot tests
+only exercise the remappable format. On a machine without interrupt remapping
+or without an IOMMU (or with only an AMD one), devices are not confined, and
+no capability that allows DMA may be given out.
 
 ## Out of scope (currently)
 

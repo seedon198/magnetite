@@ -4,7 +4,7 @@
 
 use core::arch::x86_64::{_mm_clflush, _mm_mfence};
 
-use vtd::{Capabilities, Fault};
+use vtd::{Capabilities, Descriptor, Fault};
 
 use crate::paging::{AddressSpace, Flags, PAGE};
 
@@ -22,6 +22,8 @@ pub enum Error {
     Absent,
     /// It did not finish a command in time.
     Timeout,
+    /// It cannot do what was asked.
+    Unsupported,
 }
 
 /// A remapping unit whose registers are mapped.
@@ -29,6 +31,16 @@ pub enum Error {
 pub struct Unit {
     base: u64,
     capabilities: Capabilities,
+    queue: Option<Queue>,
+}
+
+/// A unit's invalidation queue: its page, and a page the unit writes to when
+/// it has caught up.
+#[derive(Debug, Clone, Copy)]
+struct Queue {
+    entries: u64,
+    done: u64,
+    hhdm: u64,
 }
 
 /// The most bytes of registers a unit can have.
@@ -59,6 +71,7 @@ impl Unit {
         let mut unit = Self {
             base: virt,
             capabilities: Capabilities::new(0, 0),
+            queue: None,
         };
         let (cap, ecap) = (unit.read64(vtd::CAP), unit.read64(vtd::ECAP));
         if cap == u64::MAX || cap == 0 {
@@ -72,19 +85,15 @@ impl Unit {
     }
 
     /// Give the unit a root table with no entries and turn translation on, so
-    /// that it faults every DMA from the devices it covers.
+    /// that it faults every DMA from the devices it covers. A unit with an
+    /// invalidation queue gets one, and is only invalidated through it.
     ///
     /// # Errors
     /// [`Error::NoMemory`] or [`Error::Timeout`].
-    pub fn block_all(&self, hhdm: u64) -> Result<(), Error> {
+    pub fn block_all(&mut self, hhdm: u64) -> Result<(), Error> {
         // A zeroed frame, never freed: every entry is "not present".
-        let root = crate::frame::alloc_frame().ok_or(Error::NoMemory)?;
-        let root = root.addr();
-        if !self.capabilities.coherent() {
-            flush(hhdm + root);
-        }
-        // Firmware may have left queued invalidation on, which disables the
-        // register-based invalidation below.
+        let root = self.table(hhdm)?;
+        // Firmware may have left its own queue on.
         if self.read32(vtd::GSTS) & vtd::QUEUED_INVALIDATION != 0 {
             self.set(0, vtd::QUEUED_INVALIDATION);
             self.wait(|| self.read32(vtd::GSTS) & vtd::QUEUED_INVALIDATION == 0)?;
@@ -96,13 +105,101 @@ impl Unit {
             self.set(vtd::WRITE_BUFFER_FLUSH, 0);
             self.wait(|| self.read32(vtd::GSTS) & vtd::WRITE_BUFFER_FLUSH == 0)?;
         }
+        if self.capabilities.queued_invalidation() {
+            let queue = Queue {
+                entries: self.table(hhdm)?,
+                done: self.table(hhdm)?,
+                hhdm,
+            };
+            self.write64(vtd::IQT, 0);
+            self.write64(vtd::IQA, queue.entries);
+            self.set(vtd::QUEUED_INVALIDATION, 0);
+            self.wait(|| self.read32(vtd::GSTS) & vtd::QUEUED_INVALIDATION != 0)?;
+            self.queue = Some(queue);
+            self.invalidate(queue, &[Descriptor::CONTEXTS, Descriptor::IOTLB])?;
+        } else {
+            self.invalidate_by_register()?;
+        }
+        self.set(vtd::TRANSLATION, 0);
+        self.wait(|| self.read32(vtd::GSTS) & vtd::TRANSLATION != 0)
+    }
+
+    /// Give the unit an interrupt remapping table with no entries and turn
+    /// remapping on, with the compatibility format off, so that it faults
+    /// every interrupt from the devices it covers. Call after
+    /// [`block_all`](Self::block_all).
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`], [`Error::NoMemory`] or [`Error::Timeout`].
+    pub fn block_interrupts(&self, hhdm: u64) -> Result<(), Error> {
+        let queue = self.queue.ok_or(Error::Unsupported)?;
+        if !self.capabilities.interrupt_remapping() {
+            return Err(Error::Unsupported);
+        }
+        let table = self.table(hhdm)?;
+        self.write64(vtd::IRTA, table | vtd::IRTA_ONE_PAGE);
+        self.set(vtd::SET_INTERRUPT_TABLE, 0);
+        self.wait(|| self.read32(vtd::GSTS) & vtd::INTERRUPT_TABLE != 0)?;
+        self.invalidate(queue, &[Descriptor::INTERRUPTS])?;
+        self.set(vtd::INTERRUPT_REMAPPING, vtd::COMPATIBILITY_FORMAT);
+        self.wait(|| {
+            let status = self.read32(vtd::GSTS);
+            status & (vtd::INTERRUPT_REMAPPING | vtd::COMPATIBILITY_FORMAT)
+                == vtd::INTERRUPT_REMAPPING
+        })
+    }
+
+    /// A zeroed frame for the unit to read, never freed.
+    fn table(&self, hhdm: u64) -> Result<u64, Error> {
+        let frame = crate::frame::alloc_frame().ok_or(Error::NoMemory)?.addr();
+        if !self.capabilities.coherent() {
+            flush(hhdm + frame);
+        }
+        Ok(frame)
+    }
+
+    fn invalidate_by_register(&self) -> Result<(), Error> {
         self.write64(vtd::CCMD, vtd::INVALIDATE_CONTEXTS);
         self.wait(|| self.read64(vtd::CCMD) & vtd::INVALIDATING == 0)?;
         let iotlb = self.capabilities.iotlb_register();
         self.write64(iotlb, vtd::INVALIDATE_IOTLB);
-        self.wait(|| self.read64(iotlb) & vtd::INVALIDATING == 0)?;
-        self.set(vtd::TRANSLATION, 0);
-        self.wait(|| self.read32(vtd::GSTS) & vtd::TRANSLATION != 0)
+        self.wait(|| self.read64(iotlb) & vtd::INVALIDATING == 0)
+    }
+
+    /// Queue `descriptors` and wait until the unit has carried them out. One
+    /// caller at a time, which holds while this runs only at boot.
+    fn invalidate(&self, queue: Queue, descriptors: &[Descriptor]) -> Result<(), Error> {
+        let mut tail = (self.read64(vtd::IQT) >> 4) % vtd::QUEUE_ENTRIES;
+        let status = (queue.hhdm + queue.done) as *mut u32;
+        // SAFETY: `done` is this queue's own frame, mapped in the HHDM.
+        unsafe { status.write_volatile(0) };
+        let wait = Descriptor::wait(queue.done, 1);
+        for d in descriptors.iter().chain(core::iter::once(&wait)) {
+            let at = (queue.hhdm + queue.entries + tail * 16) as *mut u64;
+            // SAFETY: `tail` is below the queue's entry count, so both words
+            // are inside the queue's own frame.
+            unsafe {
+                at.write_volatile(d.low);
+                at.add(1).write_volatile(d.high);
+            }
+            tail = (tail + 1) % vtd::QUEUE_ENTRIES;
+        }
+        if !self.capabilities.coherent() {
+            flush(queue.hhdm + queue.entries);
+            flush(queue.hhdm + queue.done);
+        }
+        self.write64(vtd::IQT, tail << 4);
+        self.wait(|| {
+            if !self.capabilities.coherent() {
+                flush(queue.hhdm + queue.done);
+            }
+            // SAFETY: as above; read volatile, since the unit writes it.
+            unsafe { status.read_volatile() == 1 }
+        })?;
+        if self.read32(vtd::FSTS) & vtd::INVALIDATION_ERROR != 0 {
+            return Err(Error::Unsupported);
+        }
+        Ok(())
     }
 
     /// Take a recorded fault, clearing its record.

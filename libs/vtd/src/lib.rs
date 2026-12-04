@@ -25,6 +25,31 @@ pub const CCMD: u64 = 0x28;
 /// writing it.
 pub const FSTS: u64 = 0x34;
 
+/// Invalidation queue head register: how far the unit has read.
+pub const IQH: u64 = 0x80;
+/// Invalidation queue tail register: how far software has written.
+pub const IQT: u64 = 0x88;
+/// Invalidation queue address register. With a page-aligned address and
+/// nothing else, a queue of one page of 128-bit descriptors.
+pub const IQA: u64 = 0x90;
+/// Interrupt remapping table address register.
+pub const IRTA: u64 = 0xb8;
+/// [`IRTA`] size field for a table of one page (256 entries), xAPIC mode.
+pub const IRTA_ONE_PAGE: u64 = 7;
+/// [`FSTS`] bit: the unit rejected an invalidation descriptor.
+pub const INVALIDATION_ERROR: u32 = 1 << 4;
+/// Descriptors in a one-page queue.
+pub const QUEUE_ENTRIES: u64 = 256;
+
+/// Command bit: latch the interrupt remapping table pointer. One-shot.
+pub const SET_INTERRUPT_TABLE: u32 = 1 << 24;
+/// Status bit: the interrupt remapping table pointer is latched.
+pub const INTERRUPT_TABLE: u32 = 1 << 24;
+/// Command and status bit: interrupt remapping enabled.
+pub const INTERRUPT_REMAPPING: u32 = 1 << 25;
+/// Command and status bit: compatibility format interrupts pass unremapped.
+pub const COMPATIBILITY_FORMAT: u32 = 1 << 23;
+
 /// Command and status bit: translation enabled.
 pub const TRANSLATION: u32 = 1 << 31;
 /// Command bit: latch the root table pointer. One-shot.
@@ -55,6 +80,33 @@ pub const fn command(status: u32, set: u32, clear: u32) -> u32 {
     (status & !ONE_SHOT & !clear) | set
 }
 
+/// An invalidation queue entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Descriptor {
+    /// Its first 64 bits.
+    pub low: u64,
+    /// Its last 64 bits.
+    pub high: u64,
+}
+
+impl Descriptor {
+    /// Invalidate the whole context cache.
+    pub const CONTEXTS: Self = Self { low: 0x11, high: 0 };
+    /// Invalidate the whole IOTLB, draining reads and writes.
+    pub const IOTLB: Self = Self { low: 0xd2, high: 0 };
+    /// Invalidate the whole interrupt entry cache.
+    pub const INTERRUPTS: Self = Self { low: 0x4, high: 0 };
+
+    /// Write `value` at physical `address` once everything before it is done.
+    #[must_use]
+    pub const fn wait(address: u64, value: u32) -> Self {
+        Self {
+            low: ((value as u64) << 32) | 0x25,
+            high: address,
+        }
+    }
+}
+
 /// A unit's capability and extended capability registers.
 #[derive(Debug, Clone, Copy)]
 pub struct Capabilities {
@@ -79,6 +131,18 @@ impl Capabilities {
     #[must_use]
     pub const fn coherent(&self) -> bool {
         self.ecap & 1 != 0
+    }
+
+    /// Whether the unit has an invalidation queue.
+    #[must_use]
+    pub const fn queued_invalidation(&self) -> bool {
+        self.ecap & (1 << 1) != 0
+    }
+
+    /// Whether the unit can remap interrupts.
+    #[must_use]
+    pub const fn interrupt_remapping(&self) -> bool {
+        self.ecap & (1 << 3) != 0
     }
 
     /// The fault recording registers: (offset of the first, how many).

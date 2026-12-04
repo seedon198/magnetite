@@ -36,6 +36,18 @@ pub struct Probe {
     pub unchanged: bool,
 }
 
+const STATUS: u64 = 0x06;
+const CAPABILITIES: u64 = 0x34;
+const HAS_CAPABILITIES: u16 = 1 << 4;
+/// The capability ID of message-signalled interrupts.
+const MSI: u8 = 0x05;
+const MSI_64BIT: u16 = 1 << 7;
+const MSI_ENABLE: u16 = 1;
+/// A remappable format interrupt request for entry 0 of the table.
+const REMAPPABLE_ENTRY_0: u32 = 0xfee0_0010;
+const RAISE_INTERRUPT: u64 = 0x60;
+const ACKNOWLEDGE: u64 = 0x64;
+
 fn map(space: &mut AddressSpace, virt: u64, phys: u64) -> bool {
     space
         .map(
@@ -52,14 +64,36 @@ fn map(space: &mut AddressSpace, virt: u64, phys: u64) -> bool {
 /// higher half.
 pub fn probe(space: &mut AddressSpace, virt: u64, ecam: u64, hhdm: u64) -> Option<Probe> {
     let found = run(space, virt, ecam, hhdm);
-    // Leave no writable device mappings behind.
-    for page in 0..33 {
-        space.unmap(virt + page * PAGE);
-    }
+    unmap(space, virt);
     found
 }
 
-fn run(space: &mut AddressSpace, virt: u64, ecam: u64, hhdm: u64) -> Option<Probe> {
+/// Have `edu` send a message-signalled interrupt, as a remappable format
+/// request for entry 0 of the interrupt remapping table. Only call this once
+/// the IOMMU remaps interrupts; without that the message would mean something
+/// else. `space` and `virt` are as for [`probe`]. Returns the device, as a
+/// fault record names it, once the message has been sent.
+pub fn raise_interrupt(space: &mut AddressSpace, virt: u64, ecam: u64) -> Option<u16> {
+    let sent = send(space, virt, ecam);
+    unmap(space, virt);
+    sent
+}
+
+/// Leave no writable device mappings behind.
+fn unmap(space: &mut AddressSpace, virt: u64) {
+    for page in 0..33 {
+        space.unmap(virt + page * PAGE);
+    }
+}
+
+/// The device found and its registers mapped.
+struct Edu {
+    config: u64,
+    registers: u64,
+    source: u16,
+}
+
+fn find(space: &mut AddressSpace, virt: u64, ecam: u64) -> Option<Edu> {
     // Function 0 of each device on the bus.
     let (config, device) = (0..32u64).find_map(|device| {
         let page = virt + device * PAGE;
@@ -69,18 +103,74 @@ fn run(space: &mut AddressSpace, virt: u64, ecam: u64, hhdm: u64) -> Option<Prob
         // SAFETY: the page just mapped is that function's configuration space.
         (unsafe { (page as *const u32).read_volatile() } == ID).then_some((page, device))
     })?;
-    // SAFETY: aligned registers in that function's mapped configuration space.
-    let (command, bar) = unsafe {
-        (
-            ((config + COMMAND) as *const u32).read_volatile() & 0xffff,
-            ((config + BAR0) as *const u32).read_volatile(),
-        )
-    };
+    // SAFETY: an aligned register in that function's mapped configuration space.
+    let bar = unsafe { ((config + BAR0) as *const u32).read_volatile() };
     let registers = virt + 32 * PAGE;
     let bar = u64::from(bar & !0xf);
     if bar == 0 || crate::frame::owns(bar, PAGE) || !map(space, registers, bar) {
         return None;
     }
+    Some(Edu {
+        config,
+        registers,
+        source: (device << 3) as u16,
+    })
+}
+
+fn send(space: &mut AddressSpace, virt: u64, ecam: u64) -> Option<u16> {
+    let edu = find(space, virt, ecam)?;
+    let config = edu.config;
+    // SAFETY: every access is an aligned register inside the function's mapped
+    // 4 KiB of configuration space (capability pointers are below 256) or its
+    // mapped registers. The only interrupt raised is a remappable request,
+    // which the caller has the IOMMU check against an empty table.
+    unsafe {
+        let read16 = |at: u64| ((config + at) as *const u16).read_volatile();
+        let write16 = |at: u64, v: u16| ((config + at) as *mut u16).write_volatile(v);
+        let write32 = |at: u64, v: u32| ((config + at) as *mut u32).write_volatile(v);
+        if read16(STATUS) & HAS_CAPABILITIES == 0 {
+            return None;
+        }
+        let mut at = u64::from(read16(CAPABILITIES) & 0xfc);
+        let mut steps = 0;
+        while at != 0 && read16(at) as u8 != MSI {
+            at = u64::from(read16(at) >> 8) & 0xfc;
+            steps += 1;
+            if steps == 48 {
+                return None;
+            }
+        }
+        if at == 0 {
+            return None;
+        }
+        let control = read16(at + 2);
+        let data = if control & MSI_64BIT != 0 {
+            write32(at + 8, 0);
+            at + 12
+        } else {
+            at + 8
+        };
+        write32(at + 4, REMAPPABLE_ENTRY_0);
+        write16(data, 0);
+        let command = read16(COMMAND);
+        write16(COMMAND, command | (MEMORY_SPACE | BUS_MASTER) as u16);
+        write16(at + 2, control | MSI_ENABLE);
+        ((edu.registers + RAISE_INTERRUPT) as *mut u32).write_volatile(1);
+        ((edu.registers + ACKNOWLEDGE) as *mut u32).write_volatile(1);
+        write16(at + 2, control & !MSI_ENABLE);
+        write16(COMMAND, command & !(BUS_MASTER as u16));
+    }
+    Some(edu.source)
+}
+
+fn run(space: &mut AddressSpace, virt: u64, ecam: u64, hhdm: u64) -> Option<Probe> {
+    let Edu {
+        config,
+        registers,
+        source,
+    } = find(space, virt, ecam)?;
+    // SAFETY: an aligned register in the function's mapped configuration space.
+    let command = unsafe { ((config + COMMAND) as *const u32).read_volatile() } & 0xffff;
     let frame = crate::frame::alloc_frame()?;
     let target = frame.addr();
     let words = (hhdm + target) as *mut u8;
@@ -111,7 +201,7 @@ fn run(space: &mut AddressSpace, virt: u64, ecam: u64, hhdm: u64) -> Option<Prob
         crate::frame::free_frame(frame);
     }
     Some(Probe {
-        source: (device << 3) as u16,
+        source,
         target,
         finished,
         unchanged,

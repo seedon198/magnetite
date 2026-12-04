@@ -240,3 +240,12 @@ fn refuses_more_units_than_it_can_block() {
         .collect();
     assert_eq!(find_dmar_in(&machine(&dmar(&units))), Err(Error::TooMany));
 }
+
+#[test]
+fn reports_whether_the_platform_allows_interrupt_remapping() {
+    let mut t = dmar(&[drhd(0, 0xfed9_0000)]);
+    assert!(!find_dmar_in(&machine(&t)).unwrap().interrupt_remapping());
+    t[37] = 1;
+    seal(&mut t, 9);
+    assert!(find_dmar_in(&machine(&t)).unwrap().interrupt_remapping());
+}

@@ -85,9 +85,16 @@ pub struct Dmar {
     unit_count: usize,
     reserved: [(u64, u64); MAX_RESERVED],
     reserved_count: usize,
+    interrupt_remapping: bool,
 }
 
 impl Dmar {
+    /// Whether the platform allows interrupt remapping.
+    #[must_use]
+    pub fn interrupt_remapping(&self) -> bool {
+        self.interrupt_remapping
+    }
+
     /// Where each remapping unit's registers are.
     #[must_use]
     pub fn units(&self) -> &[u64] {
@@ -232,7 +239,13 @@ pub fn find_dmar(rsdp: u64, mut read: impl FnMut(u64, &mut [u8]) -> bool) -> Res
         unit_count: 0,
         reserved: [(0, 0); MAX_RESERVED],
         reserved_count: 0,
+        interrupt_remapping: false,
     };
+    if length < DMAR_STRUCTURES {
+        return Err(Error::Length);
+    }
+    // The flags follow the host address width.
+    found.interrupt_remapping = get::<1>(read, table + u64::from(HEADER) + 1)?[0] & 1 != 0;
     let mut offset = DMAR_STRUCTURES;
     while offset < length {
         let at = table + u64::from(offset);
