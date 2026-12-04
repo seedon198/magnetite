@@ -282,6 +282,7 @@ impl Dying {
     /// anything else goes to `ipc::destroy`.
     fn settle(&mut self, ipc: &mut Ipc, r: &mut Registry, d: &Deleted<ObjectRef>) {
         crate::vspace::unmap(&d.cap, crate::ipc::hhdm());
+        crate::device::unmap_dma(&d.cap);
         if d.last && d.cap.object.kind == ObjectKind::AddressSpace {
             // Threads running in it stop first (ADR 0023).
             crate::thread::stop_space_users(ipc, d.cap.object);

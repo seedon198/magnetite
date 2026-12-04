@@ -73,8 +73,11 @@ No task can write PCI configuration space
 device's registers. The holder of a `DeviceControl` capability (the boot
 checks and the root server) can claim a function on bus 0, only on a machine
 where devices are confined. Its holder can write that device's registers,
-except the pages with its interrupt table, and have the kernel switch it on
-([ADR 0030](../adr/0030-pci-device-capability.md)). Its DMA stays blocked.
+except the pages with its interrupt table, have the kernel switch it on, and
+map its own Frames into a 2 MiB window the device can DMA to
+([ADR 0030](../adr/0030-pci-device-capability.md)). The device reaches those
+frames and no other memory; deleting a mapped Frame capability takes the
+frame away, transfers in flight drained, before the call returns.
 Devices may still reach each other's registers without passing the IOMMU, and
 the firmware's register addresses are trusted.
 After boot, the root server holds the hardware capabilities and the servers

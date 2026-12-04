@@ -77,6 +77,7 @@ the result in the message registers.
 | 19 | `DeviceClaim` | DeviceControl (`WRITE`) | `mr0` Untyped slot, `mr1` function number, `mr2` dst | none |
 | 20 | `PciDeviceFrame` | PciDevice (`MAP`) | `mr0` BAR, `mr1` page-aligned offset, `mr2` dst | none |
 | 21 | `PciDeviceSet` | PciDevice (`WRITE`) | `mr0` 1 on, 0 off | none |
+| 22 | `PciDeviceMapDma` | PciDevice (`MAP`) | `mr0` Frame slot, `mr1` window address, `mr2` rights | none |
 
 - A CNode method works on the CNode the invoked capability names: a
   destination slot, and the slot a delete or revoke names, are there, while a
@@ -167,7 +168,7 @@ reclaimed, and `user/root`, the root server, which stays. Each starts with a
 |---|---|---|
 | 0 | empty, always | |
 | 1 | its own CNode | `READ`, `WRITE` |
-| 2 | 256 KiB of Untyped memory | `RETYPE` |
+| 2 | 512 KiB of Untyped memory | `RETYPE` |
 | 3 | the console endpoint, badge 1 (checks) or 2 (root) | `SEND` only |
 | 5 | its own address space | `MAP`, `READ` |
 | 61 | the authority to claim PCI functions ([ADR 0030](../adr/0030-pci-device-capability.md)) | `WRITE` |

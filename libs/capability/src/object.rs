@@ -158,6 +158,49 @@ impl Mapping {
     }
 }
 
+/// Where a Frame capability is mapped for a device's DMA
+/// ([ADR 0030](../../docs/adr/0030-pci-device-capability.md)), packed into its
+/// badge word instead of a [`Mapping`]. The claim's generation makes a record
+/// of a released device stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DmaMapping {
+    /// Which claim.
+    pub claim: u8,
+    /// That claim's generation when the mapping was made.
+    pub generation: u32,
+    /// The page of the device's window.
+    pub page: u16,
+}
+
+impl DmaMapping {
+    /// Generations: 24 bits, then they wrap.
+    pub const GENERATIONS: u32 = 1 << 24;
+    /// Set in a DMA record; bit 63, which marks a [`Mapping`], is clear.
+    const TAG: u64 = 1 << 62;
+
+    /// Pack into a badge word.
+    #[must_use]
+    pub const fn pack(self) -> u64 {
+        Self::TAG
+            | ((self.claim as u64) << 40)
+            | (((self.generation % Self::GENERATIONS) as u64) << 16)
+            | self.page as u64
+    }
+
+    /// Unpack a badge word; `None` unless it is a DMA record.
+    #[must_use]
+    pub const fn unpack(badge: u64) -> Option<Self> {
+        if badge >> 62 != 1 {
+            return None;
+        }
+        Some(Self {
+            claim: (badge >> 40) as u8,
+            generation: ((badge >> 16) as u32) % Self::GENERATIONS,
+            page: badge as u16,
+        })
+    }
+}
+
 /// A reference to a kernel object: its kind and the physical address of its
 /// storage (in retyped Untyped memory, reached by the kernel via the HHDM).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -548,5 +591,25 @@ mod tests {
         // A slot carries its derivation link too (ADR 0020 decision 7).
         assert_eq!(slot_bytes(), 48);
         assert!(cnode_bytes(64) <= 4096);
+    }
+
+    #[test]
+    fn a_dma_record_is_not_a_cpu_mapping() {
+        let m = DmaMapping {
+            claim: 7,
+            generation: DmaMapping::GENERATIONS - 1,
+            page: 511,
+        };
+        let badge = m.pack();
+        assert_eq!(DmaMapping::unpack(badge), Some(m));
+        assert_eq!(Mapping::unpack(badge), None);
+        assert_eq!(DmaMapping::unpack(0), None);
+        let cpu = Mapping {
+            asid: 63,
+            generation: 5,
+            vpn: 0x7ffff,
+            level: 0,
+        };
+        assert_eq!(DmaMapping::unpack(cpu.pack().unwrap()), None);
     }
 }

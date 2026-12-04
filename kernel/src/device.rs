@@ -2,7 +2,7 @@
 //! ([ADR 0030](../../docs/adr/0030-pci-device-capability.md)). The rules on
 //! which registers a driver may have are the pure `pci` crate's.
 
-use capability::ObjectRef;
+use capability::{Capability, DmaMapping, ObjectKind, ObjectRef, Rights};
 use hal::pci_function::ConfigPage;
 use hal::sync::SpinLock;
 use pci::{Bar, Span};
@@ -31,6 +31,15 @@ struct Claimed {
     bars: [Bar; 6],
     hidden: Option<[Span; 2]>,
 }
+
+/// Pages of Untyped memory a PciDevice takes: its second-level tables, top
+/// first.
+pub const TABLE_PAGES: u64 = 4;
+/// Pages of a device's DMA window: what one leaf table covers.
+const WINDOW_PAGES: u64 = 512;
+
+/// How often each claim slot has been released, which dates DMA records.
+static GENERATIONS: SpinLock<[u32; MAX_CLAIMS]> = SpinLock::new([0; MAX_CLAIMS]);
 
 /// A leaf lock but for `KERNEL_SPACE`, taken under `CSPACES`.
 static CLAIMS: SpinLock<[Option<Claimed>; MAX_CLAIMS]> = SpinLock::new([None; MAX_CLAIMS]);
@@ -105,6 +114,16 @@ pub fn claim(object: ObjectRef, claim: Claim) -> Option<()> {
         in_kernel_space(|space| config.unmap(space));
         return None;
     };
+    // Empty tables, each naming the next, then the device's context entry.
+    let levels = u64::from(crate::iommu::levels());
+    for i in 0..TABLE_PAGES {
+        crate::iommu::write_table(object.phys + i * PAGE, &[0; 512]);
+    }
+    for i in 0..levels - 1 {
+        let next = object.phys + (i + 1) * PAGE;
+        crate::iommu::write_table(object.phys + i * PAGE, &[vtd::page_entry(next, true)]);
+    }
+    crate::iommu::set_context(function, Some((object.phys, slot as u16 + 1)));
     CLAIMS.lock()[slot] = Some(Claimed {
         object: object.phys,
         function,
@@ -146,20 +165,100 @@ pub fn set(object: ObjectRef, on: bool) -> Option<()> {
     Some(())
 }
 
-/// The last capability to the device is gone: switch it off and free the
-/// claim.
+fn leaf(object: u64) -> u64 {
+    object + (u64::from(crate::iommu::levels()) - 1) * PAGE
+}
+
+fn slot_of(object: ObjectRef) -> Option<usize> {
+    CLAIMS
+        .lock()
+        .iter()
+        .position(|c| c.is_some_and(|c| c.object == object.phys))
+}
+
+/// Why a frame was not mapped for a device.
+pub enum MapError {
+    /// The address is not a page of the window.
+    Address,
+    /// Something is mapped there.
+    Occupied,
+}
+
+/// Let the device reach the page at physical `frame` at `address`, and return
+/// the record for the Frame capability.
+pub fn map_dma(
+    object: ObjectRef,
+    address: u64,
+    frame: u64,
+    write: bool,
+) -> Result<DmaMapping, MapError> {
+    let claim = slot_of(object).ok_or(MapError::Address)?;
+    let page = address / PAGE;
+    if !address.is_multiple_of(PAGE) || page >= WINDOW_PAGES {
+        return Err(MapError::Address);
+    }
+    let at = leaf(object.phys) + page * 8;
+    let mut now = [0; 8];
+    hal::object::read_phys(at, crate::ipc::hhdm(), &mut now);
+    if u64::from_le_bytes(now) != 0 {
+        return Err(MapError::Occupied);
+    }
+    crate::iommu::write_table(at, &[vtd::page_entry(frame, write)]);
+    crate::iommu::invalidate();
+    Ok(DmaMapping {
+        claim: claim as u8,
+        generation: GENERATIONS.lock()[claim],
+        page: page as u16,
+    })
+}
+
+/// The DMA mapping `cap` records, if its device is still claimed.
+pub fn dma_mapping(cap: &Capability<ObjectRef>) -> Option<(DmaMapping, u64)> {
+    if cap.object.kind != ObjectKind::Frame {
+        return None;
+    }
+    let m = DmaMapping::unpack(cap.badge)?;
+    let slot = usize::from(m.claim);
+    let claimed = (*CLAIMS.lock().get(slot)?)?;
+    (GENERATIONS.lock()[slot] == m.generation).then_some((m, claimed.object))
+}
+
+/// Undo the DMA mapping `cap` records, if any. The device can no longer reach
+/// the frame once this returns.
+pub fn unmap_dma(cap: &Capability<ObjectRef>) {
+    let Some((m, object)) = dma_mapping(cap) else {
+        return;
+    };
+    let at = leaf(object) + u64::from(m.page) * 8;
+    crate::iommu::write_table(at, &[0]);
+    crate::iommu::invalidate();
+}
+
+/// Whether `rights` are ones a device can be given.
+pub fn dma_rights(rights: Rights) -> bool {
+    rights == Rights::READ || rights == Rights::READ | Rights::WRITE
+}
+
+/// The last capability to the device is gone: switch it off, take away its
+/// memory and free the claim.
 pub fn release(object: ObjectRef) {
     let taken = {
         let mut claims = CLAIMS.lock();
         claims
             .iter_mut()
-            .find(|c| c.is_some_and(|c| c.object == object.phys))
-            .and_then(Option::take)
+            .enumerate()
+            .find(|(_, c)| c.is_some_and(|c| c.object == object.phys))
+            .and_then(|(i, c)| c.take().map(|c| (i, c)))
     };
-    let Some(claimed) = taken else {
+    let Some((slot, claimed)) = taken else {
         return;
     };
     claimed.config.set(false);
+    crate::iommu::set_context(claimed.function, None);
+    {
+        let mut generations = GENERATIONS.lock();
+        generations[slot] = (generations[slot] + 1) % DmaMapping::GENERATIONS;
+    }
     in_kernel_space(|space| claimed.config.unmap(space));
     let (device, f) = name(claimed.function);
     crate::info!("pci: released 00:{device:02x}.{f}");

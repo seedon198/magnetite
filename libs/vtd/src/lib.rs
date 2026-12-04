@@ -80,6 +80,26 @@ pub const fn command(status: u32, set: u32, clear: u32) -> u32 {
     (status & !ONE_SHOT & !clear) | set
 }
 
+/// A root table entry naming the context table at `context`.
+#[must_use]
+pub const fn root_entry(context: u64) -> u64 {
+    context | 1
+}
+
+/// A context entry, low then high half: the device's addresses are translated
+/// by the `levels`-deep tables at `table`, in domain `domain`.
+#[must_use]
+pub const fn context_entry(table: u64, levels: u8, domain: u16) -> (u64, u64) {
+    (table | 1, ((domain as u64) << 8) | (levels as u64 - 2))
+}
+
+/// A second-level table entry for the page at `page`, a table or memory:
+/// readable, and writable if `write`.
+#[must_use]
+pub const fn page_entry(page: u64, write: bool) -> u64 {
+    page | 1 | ((write as u64) << 1)
+}
+
 /// An invalidation queue entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Descriptor {
@@ -143,6 +163,20 @@ impl Capabilities {
     #[must_use]
     pub const fn interrupt_remapping(&self) -> bool {
         self.ecap & (1 << 3) != 0
+    }
+
+    /// The shallowest second-level tables the unit walks that this kernel
+    /// builds: 3 (39-bit addresses) or 4 (48-bit).
+    #[must_use]
+    pub const fn levels(&self) -> Option<u8> {
+        let supported = self.cap >> 8;
+        if supported & (1 << 1) != 0 {
+            Some(3)
+        } else if supported & (1 << 2) != 0 {
+            Some(4)
+        } else {
+            None
+        }
     }
 
     /// The fault recording registers: (offset of the first, how many).

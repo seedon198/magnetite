@@ -82,3 +82,21 @@ fn enabling_interrupt_remapping_leaves_the_old_format_off() {
         TRANSLATION | INTERRUPT_REMAPPING
     );
 }
+
+#[test]
+fn picks_the_narrowest_table_depth_the_unit_walks() {
+    let sagaw = |bits: u64| Capabilities::new(bits << 8, 0);
+    assert_eq!(QEMU.levels(), Some(3));
+    assert_eq!(sagaw(0b0100).levels(), Some(4));
+    assert_eq!(sagaw(0b0110).levels(), Some(3));
+    assert_eq!(sagaw(0).levels(), None);
+}
+
+#[test]
+fn encodes_the_entries_that_give_a_device_memory() {
+    assert_eq!(root_entry(0x5000), 0x5001);
+    assert_eq!(context_entry(0x7000, 3, 2), (0x7001, (2 << 8) | 1));
+    assert_eq!(context_entry(0x7000, 4, 2).1 & 7, 2);
+    assert_eq!(page_entry(0x9000, false), 0x9001);
+    assert_eq!(page_entry(0x9000, true), 0x9003);
+}

@@ -656,13 +656,155 @@ fn find_edu() -> Option<u64> {
     None
 }
 
+/// Frames the device transfers between, and the copies it maps.
+const SOURCE: u64 = 50;
+const SINK: u64 = 51;
+const SOURCE_DMA: u64 = 52;
+const SINK_DMA: u64 = 53;
+/// Where the checks see those frames, and where the device does.
+const SOURCE_AT: u64 = PCI_AT + PAGE;
+const SINK_AT: u64 = PCI_AT + 2 * PAGE;
+const SOURCE_IOVA: u64 = 0x1000;
+const SINK_IOVA: u64 = 0x2000;
+/// `edu`'s own buffer, as its transfer registers name it.
+const EDU_BUFFER: u64 = 0x4_0000;
+const ORIGINAL: u64 = 0x1122_3344_5566_7788;
+const CHANGED: u64 = 0x99aa_bbcc_ddee_ff00;
+
+/// Have `edu` copy 8 bytes and wait until it says it is done.
+fn transfer(from: u64, to: u64, to_memory: bool) -> Result<(), SysError> {
+    sys::write_device(PCI_AT + 0x80, from as u32);
+    sys::write_device(PCI_AT + 0x88, to as u32);
+    sys::write_device(PCI_AT + 0x90, 8);
+    sys::write_device(PCI_AT + 0x98, if to_memory { 3 } else { 1 });
+    (0..50_000_000)
+        .any(|_| sys::read_device(PCI_AT + 0x98) & 1 == 0)
+        .then_some(())
+        .ok_or(SysError::Again)
+}
+
+/// DMA (ADR 0030): the claimed, switched-on device, with its registers mapped,
+/// reaches exactly the frames mapped for it, as they are mapped.
+fn dma_checks() -> bool {
+    let mut ok = true;
+    let rights = |r: sys::Rights| u64::from(r.bits());
+    let read = sys::Rights::READ;
+    let both = sys::Rights::READ | sys::Rights::WRITE;
+    for (frame, copy, at, value) in [
+        (SOURCE, SOURCE_DMA, SOURCE_AT, ORIGINAL),
+        (SINK, SINK_DMA, SINK_AT, 0),
+    ] {
+        let args = [kind_code(ObjectKind::Frame), 1, frame];
+        let made = sys::invoke(PCI_BUDGET, label::UNTYPED_RETYPE, &args);
+        ok &= check("a frame for the device", made, Ok(()));
+        let args = [frame, copy, rights(both | sys::Rights::MAP)];
+        let copied = sys::invoke(sys::CNODE, label::CNODE_COPY, &args);
+        ok &= check("a copy to give it", copied, Ok(()));
+        let args = [frame, at, rights(both)];
+        let mapped = sys::invoke(sys::SPACE, label::ADDRESS_SPACE_MAP_FRAME, &args);
+        ok &= check("see the frame", mapped, Ok(()));
+        sys::debug::write_bytes(at, &value.to_le_bytes());
+    }
+    let give =
+        |frame, iova, r| sys::invoke(PCI, label::PCI_DEVICE_MAP_DMA, &[frame, iova, rights(r)]);
+    for (frame, iova, r, want, what) in [
+        (
+            SOURCE,
+            0,
+            read,
+            SysError::AlreadyMapped,
+            "give a mapped capability",
+        ),
+        (
+            SOURCE_DMA,
+            1,
+            read,
+            SysError::Unsupported,
+            "an unaligned address",
+        ),
+        (
+            SOURCE_DMA,
+            1 << 21,
+            read,
+            SysError::Unsupported,
+            "past the window",
+        ),
+        (
+            SOURCE_DMA,
+            0,
+            read | sys::Rights::EXECUTE,
+            SysError::CapNotPermitted,
+            "give it for executing",
+        ),
+        (
+            PCI_REGISTERS,
+            0,
+            read,
+            SysError::WrongObject,
+            "give device registers",
+        ),
+    ] {
+        ok &= check(what, give(frame, iova, r), Err(want));
+    }
+    ok &= check(
+        "give the source to read",
+        give(SOURCE_DMA, SOURCE_IOVA, read),
+        Ok(()),
+    );
+    ok &= check(
+        "two frames at one address",
+        give(SINK_DMA, SOURCE_IOVA, both),
+        Err(SysError::AlreadyMapped),
+    );
+    ok &= check(
+        "give the sink to write",
+        give(SINK_DMA, SINK_IOVA, both),
+        Ok(()),
+    );
+    if !ok {
+        return false;
+    }
+    let holds = |at, value| {
+        (sys::debug::read_u64(at) == value)
+            .then_some(())
+            .ok_or(SysError::InvalidSyscall)
+    };
+    let mut run = |what, from, to, to_memory| {
+        ok &= check(what, transfer(from, to, to_memory), Ok(()));
+    };
+    run("read the source", SOURCE_IOVA, EDU_BUFFER, false);
+    run("write it to the sink", EDU_BUFFER, SINK_IOVA, true);
+    let mut ok2 = check("the sink received it", holds(SINK_AT, ORIGINAL), Ok(()));
+    // Writing where it may only read.
+    sys::debug::write_bytes(SINK_AT, &CHANGED.to_le_bytes());
+    run("read the sink", SINK_IOVA, EDU_BUFFER, false);
+    run("write to the source", EDU_BUFFER, SOURCE_IOVA, true);
+    ok2 &= check(
+        "the source is unchanged",
+        holds(SOURCE_AT, ORIGINAL),
+        Ok(()),
+    );
+    // Writing where nothing is mapped, then where something was.
+    run("write to nothing", EDU_BUFFER, 0x5000, true);
+    // Revoke takes the copy the device was given, and its mapping with it.
+    let gone = sys::revoke(sys::CNODE, SINK);
+    ok2 &= check("revoke what was given from the sink", gone, Ok(()));
+    run("read the source again", SOURCE_IOVA, EDU_BUFFER, false);
+    run("write to the old address", EDU_BUFFER, SINK_IOVA, true);
+    ok2 &= check("the sink is unchanged", holds(SINK_AT, CHANGED), Ok(()));
+    let unmapped = sys::invoke(SOURCE_DMA, label::FRAME_UNMAP, &[]);
+    ok2 &= check("unmap the source from the device", unmapped, Ok(()));
+    ok2 &= check("give it again", give(SOURCE_DMA, SOURCE_IOVA, read), Ok(()));
+    ok && ok2
+}
+
 /// Claiming a device and reaching its registers (ADR 0030), on QEMU's `edu`.
 fn claim_checks() -> bool {
     let Some(edu) = find_edu() else {
         say(format_args!("checks: no test device to claim"));
         return true;
     };
-    let split = sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &[16 * 1024, PCI_BUDGET]);
+    let split = sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &[64 * 1024, PCI_BUDGET]);
     let mut ok = check("memory for claiming", split, Ok(()));
     let claim = |function, at| {
         let args = [PCI_BUDGET, function, at];
@@ -725,6 +867,7 @@ fn claim_checks() -> bool {
         };
         ok &= check("drive its registers", answers, Ok(()));
     }
+    ok &= dma_checks();
     // Deleting the device while a register page of it lives: the page stays
     // with its holder, so nobody else gets the device.
     let gone = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI_COPY]);
@@ -952,7 +1095,7 @@ fn address_space_checks() -> bool {
 
 fn main() -> ! {
     say(format_args!(
-        "checks: hello from ring 3; slots 0 null, 1 CNode, 2 Untyped 256 KiB, 3 console, 5 its address space, 62 COM2, 63 PCI configuration"
+        "checks: hello from ring 3; slots 0 null, 1 CNode, 2 Untyped 512 KiB, 3 console, 5 its address space, 62 COM2, 63 PCI configuration"
     ));
     let mut ok = true;
 
