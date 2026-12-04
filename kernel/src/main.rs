@@ -16,6 +16,7 @@ mod banner;
 mod boot;
 mod console;
 mod cspace;
+mod device;
 mod invoke;
 mod iommu;
 mod ipc;

@@ -159,6 +159,32 @@ pub enum Method {
         /// The byte.
         value: u8,
     },
+    /// With a DeviceControl, claim the function `function` (its page number
+    /// in configuration space), taking its memory from the Untyped in slot
+    /// `untyped` and installing the PciDevice at `dst` (ADR 0030).
+    DeviceClaim {
+        /// The Untyped's slot.
+        untyped: CapId,
+        /// Bus, device and function.
+        function: u64,
+        /// Slot to install the capability into.
+        dst: CapId,
+    },
+    /// Make a DeviceFrame, with `READ`, `WRITE` and `MAP`, for the page
+    /// `offset` bytes into memory register `bar` of this PciDevice.
+    PciDeviceFrame {
+        /// Which base address register.
+        bar: u64,
+        /// The page-aligned offset into it.
+        offset: u64,
+        /// Slot to install the capability into.
+        dst: CapId,
+    },
+    /// Switch this PciDevice's registers and bus mastering on or off.
+    PciDeviceSet {
+        /// On.
+        on: bool,
+    },
     /// Signal a Notification: OR `bits` into its signal word.
     NotificationSignal {
         /// Bits to set.
@@ -222,6 +248,8 @@ impl Method {
             Method::FrameUnmap => ObjectKind::Frame,
             Method::DeviceRegionFrame { .. } => ObjectKind::DeviceRegion,
             Method::IoPortRead { .. } | Method::IoPortWrite { .. } => ObjectKind::IoPort,
+            Method::DeviceClaim { .. } => ObjectKind::DeviceControl,
+            Method::PciDeviceFrame { .. } | Method::PciDeviceSet { .. } => ObjectKind::PciDevice,
             Method::ThreadConfigure { .. } | Method::ThreadResume | Method::ThreadSuspend => {
                 ObjectKind::Thread
             }
@@ -239,7 +267,9 @@ impl Method {
             | Method::CNodeDelete { .. }
             | Method::CNodeRevoke { .. } => Rights::WRITE,
             Method::FrameIdentify | Method::IoPortRead { .. } => Rights::READ,
-            Method::IoPortWrite { .. } => Rights::WRITE,
+            Method::IoPortWrite { .. }
+            | Method::DeviceClaim { .. }
+            | Method::PciDeviceSet { .. } => Rights::WRITE,
             Method::UntypedRetype { .. }
             | Method::UntypedRetypeCNode { .. }
             | Method::UntypedSplit { .. } => Rights::RETYPE,
@@ -247,7 +277,8 @@ impl Method {
             Method::AddressSpaceMapTable { .. }
             | Method::AddressSpaceMapFrame { .. }
             | Method::FrameUnmap
-            | Method::DeviceRegionFrame { .. } => Rights::MAP,
+            | Method::DeviceRegionFrame { .. }
+            | Method::PciDeviceFrame { .. } => Rights::MAP,
             Method::ThreadConfigure { .. } | Method::ThreadResume | Method::ThreadSuspend => {
                 Rights::WRITE
             }
@@ -380,6 +411,30 @@ mod tests {
         );
         assert_eq!(
             read.authorize(&cap(ObjectKind::Frame, Rights::ALL)),
+            Err(InvokeError::WrongObject)
+        );
+    }
+
+    #[test]
+    fn device_methods_need_the_matching_object_and_right() {
+        let claim = Method::DeviceClaim {
+            untyped: CapId(2),
+            function: 0,
+            dst: CapId(3),
+        };
+        assert_eq!(claim.target_kind(), ObjectKind::DeviceControl);
+        assert_eq!(claim.required_rights(), Rights::WRITE);
+        let set = Method::PciDeviceSet { on: true };
+        let mapper = cap(ObjectKind::PciDevice, Rights::MAP);
+        assert_eq!(set.authorize(&mapper), Err(InvokeError::InsufficientRights));
+        let frame = Method::PciDeviceFrame {
+            bar: 0,
+            offset: 0,
+            dst: CapId(3),
+        };
+        assert_eq!(frame.authorize(&mapper), Ok(()));
+        assert_eq!(
+            frame.authorize(&cap(ObjectKind::DeviceRegion, Rights::ALL)),
             Err(InvokeError::WrongObject)
         );
     }

@@ -53,6 +53,13 @@ pub fn read_u32(addr: u64) -> u32 {
     unsafe { core::ptr::read_volatile(addr as *const u32) }
 }
 
+/// Write the 4 bytes at `addr` in one access, which may fault.
+pub fn write_u32(addr: u64, value: u32) {
+    // SAFETY: as `write_bytes`. Device registers need the whole word in one
+    // access; the caller aligns it.
+    unsafe { core::ptr::write_volatile(addr as *mut u32, value) }
+}
+
 /// Write `bytes` at `addr`, which may fault.
 pub fn write_bytes(addr: u64, bytes: &[u8]) {
     for (i, b) in bytes.iter().enumerate() {

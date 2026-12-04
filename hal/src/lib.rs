@@ -30,6 +30,7 @@ pub mod io;
 pub mod lapic;
 pub mod object;
 pub mod paging;
+pub mod pci_function;
 pub mod pic;
 mod pit;
 pub mod serial;

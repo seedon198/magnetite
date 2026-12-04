@@ -165,7 +165,7 @@ fn serial_driver(slots: &mut Slots) -> Result<(), SysError> {
 }
 
 fn main() -> ! {
-    let mut slots = Slots::new(FREE, sys::COM2);
+    let mut slots = Slots::new(FREE, sys::DEVICE_CONTROL);
     let devices = device_manager(&mut slots);
     let serial = serial_driver(&mut slots);
     match devices
