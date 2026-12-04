@@ -90,6 +90,10 @@ virtio disk, and its device reaches the driver's queue page and the page
 shared with its client ([ADR 0031](../adr/0031-virtio-blk-server.md)). It
 refuses a device that would bypass the IOMMU. The client trusts the driver
 with the disk's contents.
+The network driver has one virtio card, which reaches only the driver's own
+pages ([ADR 0032](../adr/0032-virtio-net-server.md)). Whoever holds its
+endpoint can send any frame, with any source address, and sees every frame the
+card delivers; only the root server does.
 
 On a machine with an Intel IOMMU, the kernel turns it on with nothing mapped,
 so no device can reach memory

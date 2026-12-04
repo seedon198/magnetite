@@ -2,9 +2,10 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-//! A virtio 1.x block driver
-//! ([ADR 0031](../../docs/adr/0031-virtio-blk-server.md)): finding the
-//! register blocks, bringing the device up and moving one sector at a time.
+//! virtio 1.x drivers: finding the register blocks, bringing a device up, a
+//! block device that moves one sector at a time
+//! ([ADR 0031](../../docs/adr/0031-virtio-blk-server.md)) and a network card
+//! ([`net`]).
 //! It reaches the hardware only through [`Bus`], so it is host-tested.
 //! Nothing the device says is trusted.
 
@@ -67,8 +68,10 @@ pub enum Area {
     Notify,
     /// The device configuration block.
     Device,
-    /// The driver's own page, which holds the queue.
+    /// The driver's own pages: the queues and, for a card, its buffers.
     Queue,
+    /// The page shared with the client.
+    Shared,
 }
 
 /// One naturally aligned access of 1, 2 or 4 bytes.
@@ -130,7 +133,8 @@ const VERSION_1: u64 = 1 << 32;
 /// The device's DMA goes through the IOMMU.
 const ACCESS_PLATFORM: u64 = 1 << 33;
 
-/// Where the queue's parts are in its page.
+/// Where a queue's parts are, from its start, and how much room it takes.
+const RINGS: u32 = 0x200;
 const DESCRIPTORS: u32 = 0;
 const AVAILABLE: u32 = 0x80;
 const USED: u32 = 0x100;
@@ -207,6 +211,118 @@ pub fn layout(read: impl Fn(u16) -> u32) -> Result<Layout, Error> {
     })
 }
 
+/// Reset the device, then let `configure` start it; a device it refuses is
+/// told so.
+fn bring_up<B: Bus, T>(
+    bus: &mut B,
+    configure: impl FnOnce(&mut B) -> Result<T, Error>,
+) -> Result<T, Error> {
+    set_status(bus, 0);
+    wait(bus, |b| b.read(Area::Common, common::STATUS, 1) == 0)?;
+    let started = configure(bus);
+    if started.is_err() {
+        set_status(bus, status::FAILED);
+    }
+    started
+}
+
+/// Agree on features: `required` and what every driver here requires, and
+/// those of `optional` the device offers. Nothing else. Returns what was
+/// taken.
+fn negotiate<B: Bus>(bus: &mut B, required: u64, optional: u64) -> Result<u64, Error> {
+    let mut state = status::ACKNOWLEDGE;
+    set_status(bus, state);
+    state |= status::DRIVER;
+    set_status(bus, state);
+
+    let mut offered = 0;
+    for half in 0..2 {
+        bus.write(Area::Common, common::DEVICE_FEATURE_SELECT, 4, half);
+        let bits = bus.read(Area::Common, common::DEVICE_FEATURE, 4);
+        offered |= u64::from(bits) << (32 * half);
+    }
+    let required = required | VERSION_1 | ACCESS_PLATFORM;
+    if offered & required != required {
+        return Err(Error::Features);
+    }
+    let taken = required | offered & optional;
+    for half in 0..2 {
+        bus.write(Area::Common, common::DRIVER_FEATURE_SELECT, 4, half);
+        let bits = (taken >> (32 * half)) as u32;
+        bus.write(Area::Common, common::DRIVER_FEATURE, 4, bits);
+    }
+    set_status(bus, state | status::FEATURES_OK);
+    if bus.read(Area::Common, common::STATUS, 1) & status::FEATURES_OK == 0 {
+        return Err(Error::Features);
+    }
+    Ok(taken)
+}
+
+/// Give the device queue `index`, of [`QUEUE`] entries, whose rings are `at`
+/// bytes into the driver's pages, which it knows by `own`. Returns the
+/// queue's notify register.
+fn set_up_queue<B: Bus>(
+    bus: &mut B,
+    layout: &Layout,
+    index: u16,
+    at: u32,
+    own: u64,
+) -> Result<u32, Error> {
+    bus.write(Area::Common, common::QUEUE_SELECT, 2, u32::from(index));
+    // A descriptor table at address 0 means no queue.
+    if own == 0 || bus.read(Area::Common, common::QUEUE_SIZE, 2) < u32::from(QUEUE) {
+        return Err(Error::Queue);
+    }
+    bus.write(Area::Common, common::QUEUE_SIZE, 2, u32::from(QUEUE));
+    bus.write(Area::Common, common::QUEUE_VECTOR, 2, NO_VECTOR);
+    let notify = bus
+        .read(Area::Common, common::QUEUE_NOTIFY_OFF, 2)
+        .checked_mul(layout.multiplier)
+        .filter(|&n| n.is_multiple_of(2) && n <= layout.notify.len - 2)
+        .ok_or(Error::Queue)?;
+    bus.write(Area::Queue, at + AVAILABLE, 2, NO_INTERRUPT);
+    for (i, part) in [DESCRIPTORS, AVAILABLE, USED].into_iter().enumerate() {
+        let register = common::QUEUE_ADDRESSES + 8 * i as u32;
+        wide(bus, Area::Common, register, own + u64::from(at + part));
+    }
+    bus.write(Area::Common, common::QUEUE_ENABLE, 2, 1);
+    Ok(notify)
+}
+
+/// The queues are set up: the device may start.
+fn driver_ok<B: Bus>(bus: &mut B) {
+    let all = status::ACKNOWLEDGE | status::DRIVER | status::FEATURES_OK | status::DRIVER_OK;
+    set_status(bus, all);
+}
+
+/// Write descriptor `index` of the queue whose rings are `at` bytes in.
+fn describe<B: Bus>(
+    bus: &mut B,
+    at: u32,
+    index: u16,
+    (address, len, flags): (u64, u32, u32),
+    next: u16,
+) {
+    let d = at + DESCRIPTORS + 16 * u32::from(index);
+    wide(bus, Area::Queue, d, address);
+    bus.write(Area::Queue, d + 8, 4, len);
+    bus.write(Area::Queue, d + 12, 2, flags);
+    bus.write(Area::Queue, d + 14, 2, u32::from(next));
+}
+
+/// Offer the chain starting at `head` as the `made`th of its queue.
+fn offer<B: Bus>(bus: &mut B, at: u32, made: &mut u16, head: u16) {
+    let slot = u32::from(*made % QUEUE);
+    bus.write(
+        Area::Queue,
+        at + AVAILABLE + 4 + 2 * slot,
+        2,
+        u32::from(head),
+    );
+    *made = made.wrapping_add(1);
+    bus.write(Area::Queue, at + AVAILABLE + 2, 2, u32::from(*made));
+}
+
 /// A running block device.
 #[derive(Debug)]
 pub struct Blk {
@@ -255,13 +371,7 @@ impl Blk {
         queue: u64,
         data: u64,
     ) -> Result<Self, Error> {
-        set_status(bus, 0);
-        wait(bus, |b| b.read(Area::Common, common::STATUS, 1) == 0)?;
-        let started = Self::configure(bus, layout, queue, data);
-        if started.is_err() {
-            set_status(bus, status::FAILED);
-        }
-        started
+        bring_up(bus, |bus| Self::configure(bus, layout, queue, data))
     }
 
     fn configure<B: Bus>(
@@ -270,52 +380,9 @@ impl Blk {
         queue: u64,
         data: u64,
     ) -> Result<Self, Error> {
-        let mut state = status::ACKNOWLEDGE;
-        set_status(bus, state);
-        state |= status::DRIVER;
-        set_status(bus, state);
-
-        let mut offered = 0;
-        for half in 0..2 {
-            bus.write(Area::Common, common::DEVICE_FEATURE_SELECT, 4, half);
-            let bits = bus.read(Area::Common, common::DEVICE_FEATURE, 4);
-            offered |= u64::from(bits) << (32 * half);
-        }
-        let required = VERSION_1 | ACCESS_PLATFORM;
-        if offered & required != required {
-            return Err(Error::Features);
-        }
-        let taken = required | offered & READ_ONLY;
-        for half in 0..2 {
-            bus.write(Area::Common, common::DRIVER_FEATURE_SELECT, 4, half);
-            let bits = (taken >> (32 * half)) as u32;
-            bus.write(Area::Common, common::DRIVER_FEATURE, 4, bits);
-        }
-        state |= status::FEATURES_OK;
-        set_status(bus, state);
-        if bus.read(Area::Common, common::STATUS, 1) & status::FEATURES_OK == 0 {
-            return Err(Error::Features);
-        }
-
-        bus.write(Area::Common, common::QUEUE_SELECT, 2, 0);
-        // A descriptor table at address 0 means no queue.
-        if queue == 0 || bus.read(Area::Common, common::QUEUE_SIZE, 2) < u32::from(QUEUE) {
-            return Err(Error::Queue);
-        }
-        bus.write(Area::Common, common::QUEUE_SIZE, 2, u32::from(QUEUE));
-        bus.write(Area::Common, common::QUEUE_VECTOR, 2, NO_VECTOR);
-        let notify = bus
-            .read(Area::Common, common::QUEUE_NOTIFY_OFF, 2)
-            .checked_mul(layout.multiplier)
-            .filter(|&n| n.is_multiple_of(2) && n <= layout.notify.len - 2)
-            .ok_or(Error::Queue)?;
-        bus.write(Area::Queue, AVAILABLE, 2, NO_INTERRUPT);
-        for (i, part) in [DESCRIPTORS, AVAILABLE, USED].into_iter().enumerate() {
-            let at = common::QUEUE_ADDRESSES + 8 * i as u32;
-            wide(bus, Area::Common, at, queue + u64::from(part));
-        }
-        bus.write(Area::Common, common::QUEUE_ENABLE, 2, 1);
-        set_status(bus, state | status::DRIVER_OK);
+        let taken = negotiate(bus, 0, READ_ONLY)?;
+        let notify = set_up_queue(bus, layout, 0, 0, queue)?;
+        driver_ok(bus);
 
         let low = bus.read(Area::Device, 0, 4);
         let high = bus.read(Area::Device, 4, 4);
@@ -374,18 +441,12 @@ impl Blk {
             (self.data, SECTOR, NEXT | into),
             (self.queue + u64::from(STATUS_BYTE), 1, DEVICE_WRITES),
         ];
-        for (i, (address, len, flags)) in chain.into_iter().enumerate() {
-            let at = DESCRIPTORS + 16 * i as u32;
-            wide(bus, Area::Queue, at, address);
-            bus.write(Area::Queue, at + 8, 4, len);
-            bus.write(Area::Queue, at + 12, 2, flags);
-            bus.write(Area::Queue, at + 14, 2, i as u32 + 1);
+        for (i, part) in (0..).zip(chain) {
+            describe(bus, 0, i, part, i + 1);
         }
         let slot = u32::from(self.made % QUEUE);
-        bus.write(Area::Queue, AVAILABLE + 4 + 2 * slot, 2, 0);
-        self.made = self.made.wrapping_add(1);
+        offer(bus, 0, &mut self.made, 0);
         let made = u32::from(self.made);
-        bus.write(Area::Queue, AVAILABLE + 2, 2, made);
         bus.write(Area::Notify, self.notify, 2, 0);
 
         // Until it answers, the device owns the buffers.
@@ -411,3 +472,5 @@ impl Blk {
         }
     }
 }
+
+pub mod net;

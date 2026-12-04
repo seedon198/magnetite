@@ -31,6 +31,11 @@
 # its second sector, which is checked in the image file; where they are not,
 # the image must be untouched (ADR 0031).
 #
+# The same modes attach a virtio network card on QEMU's user network. Where
+# devices are confined, the root server must get an answer to an ARP request
+# through the driver, and a capture taken outside the machine must show both;
+# where they are not, the capture must show neither (ADR 0032).
+#
 # Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu|uefi-nointremap>
 set -euo pipefail
 
@@ -88,7 +93,7 @@ else
         )
     fi
     # The IOMMU must come before the devices it translates.
-    qemu_args+=(-device "intel-iommu,intremap=$intremap" -device edu)
+    qemu_args+=(-device "intel-iommu,intremap=$intremap" -device edu,addr=0x3)
     MARKERS+=(
         '^\[INFO\] iommu: translation on, all DMA blocked'
         '^\[INFO\] iommu: blocked a test DMA'
@@ -97,24 +102,42 @@ fi
 
 # The disk, after the other devices so their places do not move.
 DISK="build/disk-${MODE}.img"
+CAPTURE="build/net-${MODE}.pcap"
+rm -f "$CAPTURE"
+ARPS=''  # ARP request and reply, as the capture should show them
 WRITTEN=''
 if [[ "$MODE" != uefi-nopit ]]; then
     : > "$DISK"
     printf 'MAGNETITE-DISK-0' > "$DISK"
     dd if=/dev/zero of="$DISK" bs=512 seek=64 count=0 2>/dev/null
     qemu_args+=(-drive "if=none,id=disk0,format=raw,file=${DISK}"
-        -device virtio-blk-pci,drive=disk0,disable-legacy=on,iommu_platform=on)
+        -device virtio-blk-pci,drive=disk0,addr=0x4,disable-legacy=on,iommu_platform=on)
+    # No option ROM: firmware need not boot from it.
+    qemu_args+=(-netdev user,id=net0
+        -device virtio-net-pci,netdev=net0,addr=0x5,mac=52:54:00:4d:41:47,disable-legacy=on,iommu_platform=on,romfile=
+        -object "filter-dump,id=dump0,netdev=net0,file=${CAPTURE}")
 fi
 case "$MODE" in
     uefi-nopit)
-        MARKERS+=('^\[INFO\] console\[2\]: root: no disk; no disk driver')
+        MARKERS+=(
+            '^\[INFO\] console\[2\]: root: no disk; no disk driver'
+            '^\[INFO\] console\[2\]: root: no net; no net driver'
+        )
         ;;
     uefi-noiommu | uefi-nointremap)
-        MARKERS+=('^\[INFO\] console\[2\]: root: the disk cannot be claimed')
+        MARKERS+=(
+            '^\[INFO\] console\[2\]: root: the disk cannot be claimed'
+            '^\[INFO\] console\[2\]: root: the net cannot be claimed'
+        )
+        ARPS='none' 
         ;;
     *)
         WRITTEN=written-by-root
-        MARKERS+=('^\[INFO\] console\[2\]: root: the disk reads and writes')
+        MARKERS+=(
+            '^\[INFO\] console\[2\]: root: the disk reads and writes'
+            '^\[INFO\] console\[2\]: root: the network answered'
+        )
+        ARPS='request reply' 
         ;;
 esac
 
@@ -188,6 +211,30 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
             sector="$(dd if="$DISK" bs=512 skip=1 count=1 2>/dev/null | tr -d '\0\n')"
             if [[ "$sector" != "$WRITTEN" ]]; then
                 echo "boot-test[$MODE]: FAIL - the disk's second sector is '$sector', not '$WRITTEN'" >&2
+                exit 1
+            fi
+        fi
+        if [[ -n "$ARPS" ]]; then
+            # What crossed the wire from or to the address the checks use.
+            seen="$(python3 -I - "$CAPTURE" <<'PY'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+at, seen = 24, set()
+ours = bytes([10, 0, 2, 77])
+while at + 16 <= len(data):
+    n = struct.unpack_from("<I", data, at + 8)[0]
+    f = data[at + 16:at + 16 + n]
+    at += 16 + n
+    if len(f) >= 42 and f[12:14] == b"\x08\x06":
+        if f[20:22] == b"\x00\x01" and f[28:32] == ours:
+            seen.add("request")
+        if f[20:22] == b"\x00\x02" and f[38:42] == ours:
+            seen.add("reply")
+print(" ".join(w for w in ("request", "reply") if w in seen) or "none")
+PY
+)"
+            if [[ "$seen" != "$ARPS" ]]; then
+                echo "boot-test[$MODE]: FAIL - the capture shows '$seen', not '$ARPS'" >&2
                 exit 1
             fi
         fi

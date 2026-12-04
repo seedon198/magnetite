@@ -1,0 +1,20 @@
+[package]
+name = "user-net"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Magnetite user program: the virtio-net driver (ADR 0032)."
+publish = false
+
+[[bin]]
+name = "net"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+driver = { path = "../../libs/driver" }
+server = { path = "../../libs/server" }
+sys = { path = "../../libs/sys" }
+virtio = { path = "../../libs/virtio" }

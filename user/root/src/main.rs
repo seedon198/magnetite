@@ -3,20 +3,22 @@
 #![forbid(unsafe_code)]
 
 //! The root server ([ADR 0027](../../../docs/adr/0027-root-server.md)): starts
-//! the device manager, the serial driver and the disk driver, each from its
+//! the device manager and the serial, disk and network drivers, each from its
 //! own Untyped and with only what it needs, reports that they are running, and
-//! stays. It is the disk's one client
-//! ([ADR 0031](../../../docs/adr/0031-virtio-blk-server.md)).
+//! stays. It is the one client of the disk
+//! ([ADR 0031](../../../docs/adr/0031-virtio-blk-server.md)) and of the card
+//! ([ADR 0032](../../../docs/adr/0032-virtio-net-server.md)).
 
 use core::fmt::{self, Write};
 
 use server::{start, Layout, Slots, Syscalls};
 use sys::{kind_code, label, MessageInfo, ObjectKind, Rights, SysError, CONSOLE, UNTYPED};
-use virtio::protocol;
+use virtio::{net, protocol};
 
 const DEVMGR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devmgr.elf"));
 const SERIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial.elf"));
 const DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/disk.elf"));
+const NET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/net.elf"));
 
 /// What one server is built from and spoken to through.
 #[derive(Clone, Copy)]
@@ -44,31 +46,68 @@ const fn server_at(first: u64, slots: u64) -> Server {
 
 const DEVICE_MANAGER: Server = server_at(6, server::CNODE_SLOTS);
 const SERIAL_DRIVER: Server = server_at(12, server::CNODE_SLOTS);
-const DISK_DRIVER: Server = server_at(18, 32);
-/// The disk driver's own memory, its device, that function's configuration
-/// page, and the page it shares with its client.
-const DISK_MEMORY: u64 = 24;
-const DISK_DEVICE: u64 = 25;
-const DISK_CONFIG: u64 = 26;
-const SHARED: u64 = 27;
+
+/// A virtio driver: its server and the slots for what only it is given.
+#[derive(Clone, Copy)]
+struct Virtio {
+    name: &'static str,
+    /// Its PCI device ID; the vendor is virtio's.
+    device_id: u16,
+    server: Server,
+    /// Its own memory, its device, that function's configuration page, and
+    /// the page it shares with its client.
+    memory: u64,
+    device: u64,
+    config: u64,
+    shared: u64,
+    /// Where the shared page is mapped here, next to `FILL_AT`.
+    shared_at: u64,
+}
+
+/// A virtio driver's slots, ten from `first`.
+const fn virtio_at(name: &'static str, device_id: u16, first: u64, shared_at: u64) -> Virtio {
+    Virtio {
+        name,
+        device_id,
+        server: server_at(first, driver::CNODE_SLOTS),
+        memory: first + 6,
+        device: first + 7,
+        config: first + 8,
+        shared: first + 9,
+        shared_at,
+    }
+}
+
+const DISK_DRIVER: Virtio = virtio_at("disk", 0x1042, 18, 0x5f_e000);
+const NET_DRIVER: Virtio = virtio_at("net", 0x1041, 28, 0x5f_d000);
+const VIRTIO_VENDOR: u16 = 0x1af4;
 /// A Notification nobody signals, to wait on for good.
-const FOREVER: u64 = 28;
-/// The servers' frames and page tables, up to the hardware slots.
-const FREE: u64 = 29;
-/// Where the shared page is mapped here, next to `FILL_AT`.
-const SHARED_AT: u64 = 0x5f_e000;
+const FOREVER: u64 = 38;
+/// The servers' frames and page tables: all above the hardware slots.
+const FREE: u64 = 64;
 /// What starts the first sector of the disk the boot tests attach. Only such a
 /// disk is written to.
 const TEST_DISK: &[u8; 16] = b"MAGNETITE-DISK-0";
 /// What is written to its second sector.
 const WRITTEN: &[u8; 16] = b"written-by-root\n";
+/// The hardware address of the card the boot tests attach. Only such a card
+/// is sent on.
+const TEST_CARD: [u8; 6] = [0x52, 0x54, 0x00, 0x4d, 0x41, 0x47];
+/// The address the boot checks ask from, and the one they ask for: the
+/// gateway of QEMU's user network.
+const OUR_IP: [u8; 4] = [10, 0, 2, 77];
+const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];
+/// Bytes of an ARP request.
+const ARP: usize = 42;
+/// Times the card is asked for the answer.
+const PATIENCE: u32 = 10_000;
 /// Where a frame is filled before a server gets it: under the same page table
 /// as this image.
 const FILL_AT: u64 = 0x5f_f000;
 /// Each server's memory.
 const BUDGET: u64 = 64 * 1024;
-/// The disk driver's, which also pays for its claim and its own memory.
-const DISK_BUDGET: u64 = 128 * 1024;
+/// A virtio driver's, which also pays for its claim and its own memory.
+const VIRTIO_BUDGET: u64 = 128 * 1024;
 
 fn say(args: fmt::Arguments) {
     let mut line = Line {
@@ -192,9 +231,9 @@ fn serial_driver(slots: &mut Slots) -> Result<(), SysError> {
     Ok(())
 }
 
-/// The first virtio block device on bus 0, as the device manager knows it:
-/// its function number there.
-fn find_disk() -> Result<Option<u64>, SysError> {
+/// The first virtio device with `device_id` on bus 0, as the device manager
+/// knows it: its function number there.
+fn find(device_id: u16) -> Result<Option<u64>, SysError> {
     for i in 0.. {
         let info = MessageInfo::new(0, 1, 0);
         let mr = [i, 0, 0, 0];
@@ -202,79 +241,152 @@ fn find_disk() -> Result<Option<u64>, SysError> {
         let Some(f) = pci::Function::from_words(reply.mr) else {
             break;
         };
-        if f.bus == 0 && f.vendor == 0x1af4 && f.device_id == 0x1042 {
+        if f.bus == 0 && f.vendor == VIRTIO_VENDOR && f.device_id == device_id {
             return Ok(Some(u64::from(f.device) << 3 | u64::from(f.function)));
         }
     }
     Ok(None)
 }
 
-fn disk_driver(slots: &mut Slots) -> Result<(), SysError> {
-    let Some(function) = find_disk()? else {
-        say(format_args!("root: no disk; no disk driver"));
-        return Ok(());
+/// Claim `which`'s device, if there is one that may be claimed, and start its
+/// driver. Returns whether the driver drives it.
+fn start_virtio(slots: &mut Slots, which: Virtio, image: &[u8]) -> Result<bool, SysError> {
+    let name = which.name;
+    let Some(function) = find(which.device_id)? else {
+        say(format_args!("root: no {name}; no {name} driver"));
+        return Ok(false);
     };
-    let layout = DISK_DRIVER.layout;
-    prepare(DISK_DRIVER, DISK_BUDGET)?;
-    // Claimed from the driver's memory: revoking that takes the disk back.
-    let claim = [layout.untyped, function, DISK_DEVICE];
+    let layout = which.server.layout;
+    prepare(which.server, VIRTIO_BUDGET)?;
+    // Claimed from the driver's memory: revoking that takes the device back.
+    let claim = [layout.untyped, function, which.device];
     match sys::invoke(sys::DEVICE_CONTROL, label::DEVICE_CLAIM, &claim) {
         Ok(_) => {}
         Err(SysError::Unsupported) => {
             say(format_args!(
-                "root: the disk cannot be claimed; no disk driver"
+                "root: the {name} cannot be claimed; no {name} driver"
             ));
-            return Ok(());
+            return Ok(false);
         }
         Err(e) => return Err(e),
     }
-    let split = [16 * 1024, DISK_MEMORY];
+    let split = [32 * 1024, which.memory];
     sys::invoke(layout.untyped, label::UNTYPED_SPLIT, &split)?;
-    let page = [function << 12, DISK_CONFIG];
+    let page = [function << 12, which.config];
     sys::invoke(sys::DEVICES, label::DEVICE_REGION_FRAME, &page)?;
-    retype(ObjectKind::Frame, SHARED)?;
+    retype(ObjectKind::Frame, which.shared)?;
     let rw = Rights::READ | Rights::WRITE;
-    let map = [SHARED, SHARED_AT, u64::from(rw.bits())];
+    let map = [which.shared, which.shared_at, u64::from(rw.bits())];
     sys::invoke(sys::SPACE, label::ADDRESS_SPACE_MAP_FRAME, &map)?;
     let own = [
-        (DISK_DEVICE, 4, Rights::MAP | Rights::WRITE),
-        (DISK_CONFIG, 5, Rights::READ | Rights::MAP),
-        (layout.space, 6, Rights::MAP),
-        (layout.cnode, 7, Rights::WRITE),
-        (DISK_MEMORY, 8, Rights::RETYPE),
-        (SHARED, 9, rw | Rights::MAP),
+        (which.device, driver::DEVICE, Rights::MAP | Rights::WRITE),
+        (which.config, driver::CONFIG, Rights::READ | Rights::MAP),
+        (layout.space, driver::SPACE, Rights::MAP),
+        (layout.cnode, driver::CNODE, Rights::WRITE),
+        (which.memory, driver::MEMORY, Rights::RETYPE),
+        (which.shared, driver::SHARED, rw | Rights::MAP),
     ];
-    let state = launch(DISK_DRIVER, slots, DISK, &own)?;
+    let state = launch(which.server, slots, image, &own)?;
     // The driver holds its own copies now.
-    for slot in [DISK_DEVICE, DISK_CONFIG] {
+    for slot in [which.device, which.config] {
         sys::invoke(sys::CNODE, label::CNODE_DELETE, &[slot])?;
     }
-    match state {
-        1 => use_disk(),
-        _ => {
-            say(format_args!("root: the disk driver refused the disk"));
-            Ok(())
-        }
+    if state != 1 {
+        say(format_args!("root: the {name} driver refused the {name}"));
     }
+    Ok(state == 1)
 }
 
-/// Ask the disk driver; returns the outcome and the capacity.
-fn ask(request: u32, sector: u64) -> Result<(u64, u64), SysError> {
+fn disk_driver(slots: &mut Slots) -> Result<(), SysError> {
+    if start_virtio(slots, DISK_DRIVER, DISK)? {
+        use_disk()?;
+    }
+    Ok(())
+}
+
+fn net_driver(slots: &mut Slots) -> Result<(), SysError> {
+    if start_virtio(slots, NET_DRIVER, NET)? {
+        use_card()?;
+    }
+    Ok(())
+}
+
+/// Ask a driver; returns the outcome and the value.
+fn ask(which: Virtio, request: u32, arg: u64) -> Result<(u64, u64), SysError> {
     let info = MessageInfo::new(request, 1, 0);
-    let mr = [sector, 0, 0, 0];
-    let reply = sys::call(DISK_DRIVER.requests, info, mr, sys::NO_SLOT)?;
+    let mr = [arg, 0, 0, 0];
+    let reply = sys::call(which.server.requests, info, mr, sys::NO_SLOT)?;
     Ok((reply.mr[0], reply.mr[1]))
 }
 
-fn shared_starts_with(want: &[u8; 16]) -> bool {
-    let word = |i: u64| sys::read_device(SHARED_AT + 4 * i).to_le_bytes();
-    (0..4u8).all(|i| word(u64::from(i)) == want[usize::from(i) * 4..][..4])
+/// The start of the page shared with `which`.
+fn read_shared<const N: usize>(which: Virtio) -> [u8; N] {
+    let mut bytes = [0; N];
+    for (i, chunk) in (0u64..).zip(bytes.chunks_mut(4)) {
+        let word = sys::read_device(which.shared_at + 4 * i).to_le_bytes();
+        chunk.copy_from_slice(&word[..chunk.len()]);
+    }
+    bytes
 }
 
-fn fill_shared(bytes: &[u8; 16]) {
-    for (i, word) in (0u64..).zip(bytes.as_chunks::<4>().0) {
-        sys::write_device(SHARED_AT + 4 * i, u32::from_le_bytes(*word));
+fn write_shared(which: Virtio, bytes: &[u8]) {
+    for (i, chunk) in (0u64..).zip(bytes.chunks(4)) {
+        let mut word = [0; 4];
+        word[..chunk.len()].copy_from_slice(chunk);
+        sys::write_device(which.shared_at + 4 * i, u32::from_le_bytes(word));
     }
+}
+
+/// An ARP request from `mac` for the gateway.
+fn arp_request(mac: [u8; 6]) -> [u8; ARP] {
+    let mut frame = [0; ARP];
+    frame[..6].fill(0xff);
+    frame[6..12].copy_from_slice(&mac);
+    // ARP over Ethernet and IPv4, a request.
+    frame[12..22].copy_from_slice(&[0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 1]);
+    frame[22..28].copy_from_slice(&mac);
+    frame[28..32].copy_from_slice(&OUR_IP);
+    frame[38..].copy_from_slice(&GATEWAY_IP);
+    frame
+}
+
+fn is_arp_reply(frame: &[u8; ARP]) -> bool {
+    frame[12..14] == [0x08, 0x06]
+        && frame[20..22] == [0, 2]
+        && frame[28..32] == GATEWAY_IP
+        && frame[38..] == OUR_IP
+}
+
+/// Read the card's address and, if it is the test card, ask the gateway for
+/// its address and wait for the answer.
+fn use_card() -> Result<(), SysError> {
+    let (outcome, word) = ask(NET_DRIVER, net::protocol::ADDRESS, 0)?;
+    if outcome != net::protocol::DONE {
+        return Err(SysError::InvalidSyscall);
+    }
+    let mut mac = [0; 6];
+    mac.copy_from_slice(&word.to_le_bytes()[..6]);
+    say(format_args!("root: the card's address is {mac:02x?}"));
+    if mac != TEST_CARD {
+        return Ok(());
+    }
+    write_shared(NET_DRIVER, &arp_request(mac));
+    if ask(NET_DRIVER, net::protocol::SEND, ARP as u64)?.0 != net::protocol::DONE {
+        return Err(SysError::InvalidSyscall);
+    }
+    for _ in 0..PATIENCE {
+        match ask(NET_DRIVER, net::protocol::RECEIVE, 0)? {
+            (net::protocol::DONE, len) => {
+                if len >= ARP as u64 && is_arp_reply(&read_shared(NET_DRIVER)) {
+                    say(format_args!("root: the network answered"));
+                    return Ok(());
+                }
+            }
+            (net::protocol::NOTHING, _) => sys::yield_now(),
+            _ => break,
+        }
+    }
+    Err(SysError::InvalidSyscall)
 }
 
 /// Read the disk and, if it is the test disk, write to it and read that back.
@@ -283,20 +395,20 @@ fn use_disk() -> Result<(), SysError> {
         protocol::DONE => Ok(got.1),
         _ => Err(SysError::InvalidSyscall),
     };
-    let capacity = done(ask(protocol::CAPACITY, 0)?)?;
-    done(ask(protocol::READ, 0)?)?;
+    let capacity = done(ask(DISK_DRIVER, protocol::CAPACITY, 0)?)?;
+    done(ask(DISK_DRIVER, protocol::READ, 0)?)?;
     say(format_args!(
         "root: the disk has {capacity} sectors and reads"
     ));
-    if !shared_starts_with(TEST_DISK) {
+    if read_shared::<16>(DISK_DRIVER) != *TEST_DISK {
         return Ok(());
     }
-    fill_shared(WRITTEN);
-    done(ask(protocol::WRITE, 1)?)?;
-    fill_shared(&[0; 16]);
-    done(ask(protocol::READ, 1)?)?;
-    let past = ask(protocol::READ, capacity)?.0;
-    if !shared_starts_with(WRITTEN) || past != protocol::OUT_OF_RANGE {
+    write_shared(DISK_DRIVER, WRITTEN);
+    done(ask(DISK_DRIVER, protocol::WRITE, 1)?)?;
+    write_shared(DISK_DRIVER, &[0; 16]);
+    done(ask(DISK_DRIVER, protocol::READ, 1)?)?;
+    let past = ask(DISK_DRIVER, protocol::READ, capacity)?.0;
+    if read_shared::<16>(DISK_DRIVER) != *WRITTEN || past != protocol::OUT_OF_RANGE {
         return Err(SysError::InvalidSyscall);
     }
     say(format_args!("root: the disk reads and writes"));
@@ -304,13 +416,15 @@ fn use_disk() -> Result<(), SysError> {
 }
 
 fn main() -> ! {
-    let mut slots = Slots::new(FREE, sys::DEVICE_CONTROL);
+    let mut slots = Slots::new(FREE, sys::ROOT_SLOTS);
     let devices = device_manager(&mut slots);
     let serial = serial_driver(&mut slots);
     let disk = disk_driver(&mut slots);
+    let net = net_driver(&mut slots);
     match devices
         .and(serial)
         .and(disk)
+        .and(net)
         .and(retype(ObjectKind::Notification, FOREVER))
     {
         Ok(()) => say(format_args!("root: servers running")),

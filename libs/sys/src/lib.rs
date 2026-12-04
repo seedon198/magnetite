@@ -37,7 +37,7 @@ pub const COM2: u64 = 62;
 /// The authority to claim PCI functions, a DeviceControl (`WRITE`; ADR 0030).
 pub const DEVICE_CONTROL: u64 = 61;
 /// Slots in the root task's CNode.
-pub const ROOT_SLOTS: u64 = 64;
+pub const ROOT_SLOTS: u64 = 128;
 
 /// What a receive or a call returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

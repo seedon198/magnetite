@@ -1,0 +1,12 @@
+[package]
+name = "driver"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "What the virtio driver servers share: their slots and reaching their device (no unsafe)."
+publish = false
+
+[dependencies]
+sys = { path = "../sys" }
+virtio = { path = "../virtio" }

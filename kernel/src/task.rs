@@ -45,7 +45,9 @@ const ROOT_STACK_SLOT: usize = 7;
 const SERVING_WAIT_YIELDS: u32 = 100_000;
 
 /// Slots in the root task's CNode, and its Untyped memory in frames (512 KiB).
-const ROOT_SLOTS: usize = 64;
+const ROOT_SLOTS: usize = 128;
+/// Frames that CNode takes.
+const ROOT_CNODE_FRAMES: usize = cnode_bytes(ROOT_SLOTS).div_ceil(PAGE as usize);
 const ROOT_UNTYPED_FRAMES: usize = 128;
 
 /// Each task's entry point, for its first switch into ring 3.
@@ -194,7 +196,7 @@ const ROOT_DEVICES: CapId = CapId(63);
 const ROOT_SPACE: CapId = CapId(5);
 
 /// Create a first task (the checks, then the root server; ADR 0027) as thread
-/// `t` (ADR 0019 decision 7): a 64-slot CNode
+/// `t` (ADR 0019 decision 7): a 128-slot CNode
 /// holding exactly its CNode (slot 1, `READ|WRITE`), 512 KiB of Untyped memory
 /// (slot 2, `RETYPE`) and a send-only console capability with `badge`
 /// (slot 3), minted from the console endpoint's original at `console`, with
@@ -214,14 +216,18 @@ pub fn bootstrap(
     image: &[u8],
 ) -> Result<Bootstrap, LoadError> {
     let hhdm = crate::ipc::hhdm();
-    assert!(cnode_bytes(ROOT_SLOTS) as u64 <= PAGE);
-    let frames = [(); 3].map(|()| hal::frame::alloc_frame());
+    let cnode = hal::frame::alloc_contiguous(ROOT_CNODE_FRAMES);
+    let frames = [(); 2].map(|()| hal::frame::alloc_frame());
     let untyped = hal::frame::alloc_contiguous(ROOT_UNTYPED_FRAMES);
-    let ([Some(cnode), Some(control), Some(keeper)], Some(untyped)) = (frames, untyped) else {
+    let (Some(cnode), [Some(control), Some(keeper)], Some(untyped)) = (cnode, frames, untyped)
+    else {
         frames
             .into_iter()
             .flatten()
             .for_each(hal::frame::free_frame);
+        if let Some(c) = cnode {
+            hal::frame::free_contiguous(c, ROOT_CNODE_FRAMES);
+        }
         if let Some(u) = untyped {
             hal::frame::free_contiguous(u, ROOT_UNTYPED_FRAMES);
         }
@@ -368,8 +374,9 @@ impl Bootstrap {
     fn regions(&self) -> [(u64, u64); 4] {
         let page = |f: PhysFrame| (f.addr(), f.addr() + PAGE);
         let untyped = self.untyped.addr();
+        let cnode = self.cnode.addr();
         [
-            page(self.cnode),
+            (cnode, cnode + ROOT_CNODE_FRAMES as u64 * PAGE),
             page(self.control),
             page(self.keeper),
             (untyped, untyped + ROOT_UNTYPED_FRAMES as u64 * PAGE),
@@ -389,11 +396,11 @@ pub fn reclaim_memory(boot: Bootstrap) -> Result<usize, Unreclaimed> {
             return Err(Unreclaimed { holder });
         }
     }
-    hal::frame::free_frame(boot.cnode);
+    hal::frame::free_contiguous(boot.cnode, ROOT_CNODE_FRAMES);
     hal::frame::free_frame(boot.control);
     hal::frame::free_frame(boot.keeper);
     hal::frame::free_contiguous(boot.untyped, ROOT_UNTYPED_FRAMES);
-    Ok(3 + ROOT_UNTYPED_FRAMES)
+    Ok(ROOT_CNODE_FRAMES + 2 + ROOT_UNTYPED_FRAMES)
 }
 
 /// Frames currently free.
