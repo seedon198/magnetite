@@ -363,6 +363,21 @@ fn find_ovmf() -> Option<PathBuf> {
         .find(|p| p.exists())
 }
 
+/// The disk `run` attaches, made once and then kept.
+const RUN_DISK: &str = "build/disk.img";
+
+/// Create [`RUN_DISK`] if there is none: 32 KiB whose first sector starts with
+/// the mark the root server looks for before it writes (ADR 0031).
+fn run_disk() {
+    if Path::new(RUN_DISK).exists() {
+        return;
+    }
+    let mut image = vec![0u8; 64 * 512];
+    image[..16].copy_from_slice(b"MAGNETITE-DISK-0");
+    std::fs::write(RUN_DISK, image)
+        .unwrap_or_else(|e| fail(&format!("cannot create {RUN_DISK}: {e}")));
+}
+
 /// Build a fresh ISO and boot it in QEMU. With `debug`, QEMU starts paused with
 /// a GDB stub on `localhost:1234`. Defaults to UEFI (OVMF); `--bios` uses
 /// SeaBIOS, `--kvm` enables KVM (Linux). Arguments after `--` pass to QEMU.
@@ -387,11 +402,19 @@ fn boot(opts: &[String], debug: bool) -> ! {
     }
 
     iso(); // always boot a fresh image
+    run_disk();
 
     let iso_path = "build/kernel.iso";
+    // With KVM, interrupt remapping needs the I/O APIC outside the kernel.
+    let machine = if kvm {
+        "q35,kernel-irqchip=split"
+    } else {
+        "q35"
+    };
+    let disk = format!("if=none,id=disk0,format=raw,file={RUN_DISK}");
     let mut qargs: Vec<String> = [
         "-M",
-        "q35",
+        machine,
         // Expose SMEP/SMAP (absent from the default qemu64) so the kernel's
         // supervisor-access protections are actually enabled and exercised.
         "-cpu",
@@ -406,6 +429,21 @@ fn boot(opts: &[String], debug: bool) -> ! {
         // COM2, which the serial driver in user space sends on (ADR 0026).
         "-serial",
         "file:build/com2.log",
+        // An IOMMU, without which no driver gets a device (ADR 0028, 0029). It
+        // must come before the devices it translates.
+        "-device",
+        "intel-iommu,intremap=on",
+        // A disk and a network card for the drivers (ADR 0031, 0032), on
+        // QEMU's own network. The card's address is the one the root server
+        // looks for before it sends.
+        "-drive",
+        disk.as_str(),
+        "-device",
+        "virtio-blk-pci,drive=disk0,disable-legacy=on,iommu_platform=on",
+        "-netdev",
+        "user,id=net0",
+        "-device",
+        "virtio-net-pci,netdev=net0,mac=52:54:00:4d:41:47,disable-legacy=on,iommu_platform=on,romfile=",
     ]
     .iter()
     .map(|s| (*s).to_string())

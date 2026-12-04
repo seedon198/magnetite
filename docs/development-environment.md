@@ -60,7 +60,7 @@ ever needed) is set by `rust-toolchain.toml` in the repo, so `cargo` and
 Debian / Ubuntu:
 
 ```sh
-sudo apt install qemu-system-x86 xorriso gdb
+sudo apt install qemu-system-x86 xorriso ovmf gdb git
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 rustup target add x86_64-unknown-none
 rustup component add rust-src llvm-tools clippy rustfmt

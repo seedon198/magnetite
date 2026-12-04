@@ -26,18 +26,28 @@
 ---
 
 > [!WARNING]
-> **Pre-alpha.** Magnetite boots on x86-64 (UEFI and BIOS) in QEMU with its own
-> CPU tables, memory management and hardening, a capability model, threads,
-> synchronous IPC, and user-space servers: a root server keeps a device
-> manager and a serial driver running in ring 3, each confined to the
-> capabilities it is given
-> ([v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0), M5
-> complete). Network drivers and the security tooling are still ahead.
+> **Pre-alpha.** Magnetite boots on x86-64 (UEFI and BIOS) **in QEMU only**. A
+> root server starts a device manager and serial, disk and network drivers in
+> user space, each holding only the capabilities it is given, and an IOMMU
+> keeps their devices to the memory their drivers map. The network stack and
+> the security tooling are still ahead. Releases lag `main`: the latest is
+> [v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0).
 > For authorized security research and testing only.
 
 <p align="center">
   <img src="docs/assets/boot.gif" alt="Magnetite booting in QEMU: the boot banner, system summary and serial log, recorded from a real UEFI boot" width="820">
 </p>
+
+From `cargo xtask run`:
+
+```text
+[INFO] iommu: devices are confined
+[INFO] console[2]: root: the serial driver sends
+[INFO] pci: claimed 00:02.0
+[INFO] console[2]: root: the disk reads and writes
+[INFO] pci: claimed 00:03.0
+[INFO] console[2]: root: the network answered
+```
 
 ## What it is
 
@@ -66,8 +76,19 @@ What works on `main` today, verified on every boot in QEMU:
 | **Exploit mitigations** | W^X enforced and self-verified, NX on everything including the direct map, SMEP and SMAP, KASLR, unmapped stack guard pages |
 | **Capabilities** | CNode-backed capability spaces, Untyped memory and retype (the kernel never heap-allocates objects), attenuate-only rights, rights-checked invocation |
 | **Threads and IPC** | Context switching, LAPIC-timer preemption, ring-3 entry and a `syscall`/`sysret` boundary; blocking synchronous IPC with badges and capability transfer under `GRANT` |
+| **Revoke** | Every capability records where it was derived from; revoking takes back everything derived, and a task is reaped that way ([ADR 0020](docs/adr/0020-capability-derivation-and-revoke.md)) |
+| **Device confinement** | Intel IOMMU: all DMA and device interrupts blocked by default; a claimed device reaches only the memory its driver maps ([ADR 0028](docs/adr/0028-iommu-default-deny.md), [0029](docs/adr/0029-interrupt-remapping.md), [0030](docs/adr/0030-pci-device-capability.md)) |
+| **User-space servers** | A root server, a PCI device manager, and serial, [virtio disk](docs/adr/0031-virtio-blk-server.md) and [virtio network](docs/adr/0032-virtio-net-server.md) drivers, all in ring 3 |
 | **Diagnostics** | Exception register dumps, page-fault classification (guard page, heap, text, direct map), backtraces |
-| **Testable core** | Policy lives in pure `no_std` crates (`capability`, `sched`, `frame-alloc`, `page-table`, `boot-info`) that are unit-tested on the host |
+| **Testable core** | Policy and protocol logic lives in pure `no_std` crates (such as `capability`, `sched`, `loader`, `pci` and `virtio`) that are unit-tested on the host |
+
+## Not there yet
+
+- **Real hardware.** Only QEMU has been tested.
+- **Device interrupts.** All are blocked, so drivers poll.
+- **A network stack.** The network driver moves raw Ethernet frames.
+- **Filesystems.** The disk driver reads and writes single sectors.
+- **Security tooling** and the scripting runtime (milestone M7).
 
 ## Architecture
 
@@ -110,7 +131,7 @@ information into a bootloader-neutral struct, and `kmain` brings the system up
 step by step, verifying each protection as it goes.
 
 <p align="center">
-  <img src="docs/assets/boot-sequence.svg" alt="Boot sequence: firmware, Limine, _start, then kmain's numbered steps, then the planned root server" width="820">
+  <img src="docs/assets/boot-sequence.svg" alt="Boot sequence: firmware, Limine, _start, then kmain's numbered steps, then the root server" width="820">
 </p>
 
 More: [Boot process](docs/architecture/boot.md) · [Interrupts and preemption](docs/architecture/interrupts.md)
@@ -137,9 +158,19 @@ Development works on **macOS (Apple Silicon and Intel)**, **Linux** and
 # macOS
 rustup target add x86_64-unknown-none
 brew install qemu xorriso
+
+# Debian, Ubuntu or WSL2 (install Rust from https://rustup.rs first)
+sudo apt install qemu-system-x86 xorriso ovmf git
+rustup target add x86_64-unknown-none
+
+# then, on any of them
 git clone https://github.com/seedon198/magnetite.git && cd magnetite
 cargo xtask run        # build the ISO and boot it in QEMU (serial on your terminal)
 ```
+
+`cargo xtask run` gives the machine an IOMMU, a small disk (`build/disk.img`)
+and a network card on QEMU's private network, so the drivers have something to
+drive.
 
 <p align="center">
   <img src="docs/assets/dev-toolchain.svg" alt="Toolchain: cargo build makes the kernel ELF, cargo xtask iso makes kernel.iso, cargo xtask run boots it in QEMU" width="820">
@@ -150,7 +181,6 @@ cargo xtask run        # build the ISO and boot it in QEMU (serial on your termi
 | `cargo xtask test` | Run host tests for the workspace default members |
 | `cargo xtask run` | Build and boot in QEMU (UEFI); `--bios` for legacy boot, `--kvm` on Linux |
 | `cargo xtask debug` | Boot paused with a GDB stub |
-| `cargo test` | Run the host unit tests for the pure crates |
 
 ## Roadmap
 
@@ -173,7 +203,7 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 .
 ├── kernel/      # the microkernel (no_std, deny(unsafe_code); boot/ is the one exception)
 ├── hal/         # the hardware crate, allowed `unsafe`: CPU tables, paging, context switch, asm
-├── libs/        # pure no_std crates, host-tested
+├── libs/        # no_std crates; the pure ones are host-tested
 │   ├── capability/    # capability model and message ABI
 │   ├── ipc/           # synchronous IPC logic
 │   ├── elf/           # program image validation
@@ -182,14 +212,15 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── uart/          # 16550 serial driver logic
 │   ├── vtd/           # Intel VT-d register encodings
 │   ├── virtio/        # virtio disk and network driver logic
-│   ├── driver/        # what the virtio driver servers share
+│   ├── driver/        # what the virtio driver servers share (system calls)
 │   ├── loader/        # which pages a program needs
 │   ├── server/        # server runtime: receive loop, program building
-│   ├── sys/           # user-side system calls
+│   ├── sys/           # user-side system calls (the one lib with `unsafe`)
 │   ├── sched/         # scheduling policy
 │   ├── frame-alloc/   # physical frame allocator
 │   ├── page-table/    # page-table logic
 │   └── boot-info/     # bootloader-independent boot information
+├── user/        # ring-3 programs: root server, device manager, drivers, boot checks
 ├── xtask/       # build, ISO, run and debug automation (cargo xtask ...)
 ├── boot/        # Limine configuration
 ├── scripts/     # CI boot test, unsafe audit

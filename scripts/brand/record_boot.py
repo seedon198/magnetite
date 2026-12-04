@@ -12,6 +12,7 @@ Usage: record_boot.py <out.cast>
 """
 import glob
 import json
+import os
 import re
 import subprocess
 import sys
@@ -20,12 +21,26 @@ import time
 out = sys.argv[1]
 ovmf = sorted(glob.glob("/opt/homebrew/Cellar/qemu/*/share/qemu/edk2-x86_64-code.fd")
               + glob.glob("/usr/share/OVMF/OVMF_CODE*.fd"))[0]
+# The devices `cargo xtask run` attaches, so the drivers have something to drive.
+os.makedirs("build/boot-gif", exist_ok=True)
+disk = "build/boot-gif/disk.img"
+with open(disk, "wb") as f:
+    f.write(b"MAGNETITE-DISK-0".ljust(64 * 512, b"\0"))
 qemu = subprocess.Popen(
-    ["qemu-system-x86_64", "-M", "q35", "-m", "256M",
+    ["qemu-system-x86_64", "-M", "q35", "-cpu", "qemu64,+smep,+smap", "-m", "256M",
+     "-device", "intel-iommu,intremap=on", "-device", "edu",
+     "-drive", f"if=none,id=disk0,format=raw,file={disk}",
+     "-device", "virtio-blk-pci,drive=disk0,disable-legacy=on,iommu_platform=on",
+     "-netdev", "user,id=net0",
+     "-device", "virtio-net-pci,netdev=net0,mac=52:54:00:4d:41:47,disable-legacy=on,iommu_platform=on,romfile=",
      "-drive", f"if=pflash,unit=0,format=raw,file={ovmf},readonly=on",
-     "-cdrom", "build/kernel.iso", "-display", "none", "-serial", "stdio", "-no-reboot"],
+     "-cdrom", "build/kernel.iso", "-display", "none", "-serial", "stdio", "-serial", "null", "-no-reboot"],
     stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
 
+# Lines left out to keep the recording short: the boot checks' own output, and
+# the details of lists and self-tests.
+noise = re.compile(r"console\[1\]|devmgr: |\[DEBUG\]|preempt: spinner . round|user: thread"
+                   r"|^\s+(error_code|r\w{1,2})\s?=|EXCEPTION|breakpoint")
 ansi = re.compile(r"\x1b\[[0-9;=?]*[A-Za-z]")
 timed = []  # (seconds since the banner, line)
 t0 = None
@@ -35,7 +50,7 @@ for raw in qemu.stdout:
     now = time.monotonic()
     if t0 is None and line.strip().startswith(".---"):
         t0 = now
-    if t0 is not None:
+    if t0 is not None and not noise.search(line):
         timed.append((now - t0, line))
         if "kernel: idling" in line:
             break

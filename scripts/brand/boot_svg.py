@@ -72,6 +72,7 @@ steps = [
     ("M2", "W^X and NX hardening, self-verified"),
     ("M2", "stack guard pages, kernel heap"),
     ("M2", "page-fault diagnostics"),
+    ("M6", "IOMMU: all device DMA and interrupts blocked"),
     ("M3", "Untyped retype, CNode capability space"),
     ("M3", "rights-checked capability invocation"),
     ("M4", "threads, round-robin context switch"),
@@ -98,16 +99,14 @@ text(44, y + h - 16, "ends with one ready: line listing every protection in forc
 y += h
 arrow(y, y + GAP); y += GAP
 
-y = card(y, "Root server", "user space · planned (M5)", [
-    "first user task, holding only the capabilities it was granted (#82)",
-    "brings up drivers, network and filesystems as servers over IPC",
-], dashed=True)
+y = card(y, "Root server", "user space · M5", [
+    "holds only the capabilities it is granted",
+    "starts the device manager and the serial, disk and network drivers",
+])
 
 y += 18
 rect(24, y + 4, 26, 14, PANEL, SOLID, rx=3)
 text(58, y + 15, "runs today", 11.5, MUTED)
-rect(150, y + 4, 26, 14, PANEL, LINE, True, rx=3)
-text(184, y + 15, "planned", 11.5, MUTED)
 rect(262, y + 3, 30, 16, BOX, SOLID, rx=8)
 text(277, y + 15, "M2", 10, ACCENT, 600, "middle", MONO)
 text(302, y + 15, "milestone that added the step", 11.5, MUTED)
