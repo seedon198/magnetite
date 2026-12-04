@@ -166,3 +166,77 @@ fn reports_memory_it_cannot_read() {
     m.put(RSDP, &rsdp(2, 0, 0x10_0000));
     assert_eq!(m.find(), Err(Error::Unreadable));
 }
+
+fn find_dmar_in(m: &Memory) -> Result<Dmar, Error> {
+    find_dmar(RSDP, |at, buf| {
+        let at = at as usize;
+        m.0.get(at..at + buf.len())
+            .map(|src| buf.copy_from_slice(src))
+            .is_some()
+    })
+}
+
+fn drhd(segment: u16, registers: u64) -> Vec<u8> {
+    let mut s = vec![0, 0, 16, 0, 0, 0];
+    s.extend(segment.to_le_bytes());
+    s.extend(registers.to_le_bytes());
+    s
+}
+
+fn rmrr(segment: u16, base: u64, limit: u64) -> Vec<u8> {
+    let mut s = vec![1, 0, 24, 0, 0, 0];
+    s.extend(segment.to_le_bytes());
+    s.extend(base.to_le_bytes());
+    s.extend(limit.to_le_bytes());
+    s
+}
+
+fn dmar(structures: &[Vec<u8>]) -> Vec<u8> {
+    let mut body = vec![0u8; 12];
+    structures.iter().for_each(|s| body.extend_from_slice(s));
+    table(b"DMAR", &body)
+}
+
+#[test]
+fn finds_the_remapping_units_and_reserved_ranges_of_segment_0() {
+    let m = machine(&dmar(&[
+        drhd(0, 0xfed9_0000),
+        drhd(1, 0xfed8_0000),
+        vec![2, 0, 8, 0, 0, 0, 0, 0],
+        rmrr(0, 0x7000_0000, 0x70ff_ffff),
+        drhd(0, 0xfed9_1000),
+    ]));
+    let found = find_dmar_in(&m).unwrap();
+    assert_eq!(found.units(), [0xfed9_0000, 0xfed9_1000]);
+    assert_eq!(found.reserved(), [(0x7000_0000, 0x70ff_ffff)]);
+}
+
+#[test]
+fn reports_a_machine_without_an_iommu() {
+    let m = machine(&mcfg(&[]));
+    assert_eq!(find_dmar_in(&m), Err(Error::NoDmar));
+    let m = machine(&dmar(&[]));
+    assert_eq!(find_dmar_in(&m), Err(Error::NoDmar));
+}
+
+#[test]
+fn refuses_remapping_structures_it_cannot_trust() {
+    for s in [
+        vec![0, 0, 0, 0],
+        vec![0, 0, 3, 0],
+        vec![0, 0, 200, 0],
+        vec![0, 0, 8, 0, 0, 0, 0, 0],
+        drhd(0, 0),
+        drhd(0, 0xfed9_0008),
+    ] {
+        assert_eq!(find_dmar_in(&machine(&dmar(&[s]))), Err(Error::Region));
+    }
+}
+
+#[test]
+fn refuses_more_units_than_it_can_block() {
+    let units: Vec<_> = (0..=MAX_UNITS as u64)
+        .map(|i| drhd(0, 0xfed9_0000 + i * 0x1000))
+        .collect();
+    assert_eq!(find_dmar_in(&machine(&dmar(&units))), Err(Error::TooMany));
+}

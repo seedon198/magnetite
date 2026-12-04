@@ -1,0 +1,53 @@
+use super::*;
+
+/// What QEMU's intel-iommu reports.
+const QEMU: Capabilities = Capabilities::new(0x00d2_008c_222f_0686, 0x00f0_0f4a);
+
+#[test]
+fn locates_the_registers_the_capabilities_place() {
+    assert_eq!(QEMU.fault_records(), (0x220, 1));
+    assert_eq!(QEMU.iotlb_register(), 0xf8);
+    assert_eq!(QEMU.register_bytes(), 0x1000);
+    // The largest offsets the fields can name.
+    let far = Capabilities::new((0x3ff << 24) | (0xff << 40), 0x3ff << 8);
+    assert_eq!(far.fault_records(), (0x3ff0, 256));
+    assert_eq!(far.register_bytes(), 0x5000);
+}
+
+#[test]
+fn reads_what_the_unit_needs() {
+    assert!(!QEMU.needs_write_buffer_flush());
+    assert!(!QEMU.coherent());
+    let other = Capabilities::new(1 << 4, 1);
+    assert!(other.needs_write_buffer_flush());
+    assert!(other.coherent());
+}
+
+#[test]
+fn a_command_keeps_the_state_and_drops_one_shot_bits() {
+    // Translation and queued invalidation on, root pointer already latched.
+    let status = TRANSLATION | QUEUED_INVALIDATION | ROOT_POINTER;
+    assert_eq!(
+        command(status, SET_ROOT_POINTER, 0),
+        TRANSLATION | QUEUED_INVALIDATION | ROOT_POINTER
+    );
+    assert_eq!(command(status, 0, QUEUED_INVALIDATION), TRANSLATION);
+    assert_eq!(command(0, TRANSLATION, 0), TRANSLATION);
+}
+
+#[test]
+fn decodes_a_fault_record() {
+    // Source 00:03.0, reason 1, a write to 0x1234000.
+    let high = (1 << 63) | (1 << 32) | 0x0018;
+    assert_eq!(
+        Fault::decode(0x0123_4abc, high),
+        Some(Fault {
+            source: 0x0018,
+            address: 0x0123_4000,
+            write: true,
+            reason: 1,
+        })
+    );
+    assert!(!Fault::decode(0, high | (1 << 62)).unwrap().write);
+    assert_eq!(Fault::decode(0x1000, high & !(1 << 63)), None);
+}

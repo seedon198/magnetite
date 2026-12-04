@@ -11,3 +11,4 @@ publish = false
 frame-alloc = { path = "../libs/frame-alloc" }
 page-table = { path = "../libs/page-table" }
 capability = { path = "../libs/capability" }
+vtd = { path = "../libs/vtd" }

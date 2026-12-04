@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 hal = { path = "../hal" }
 acpi = { path = "../libs/acpi" }
+vtd = { path = "../libs/vtd" }
 boot-info = { path = "../libs/boot-info" }
 capability = { path = "../libs/capability" }
 sched = { path = "../libs/sched" }

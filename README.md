@@ -177,9 +177,10 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── capability/    # capability model and message ABI
 │   ├── ipc/           # synchronous IPC logic
 │   ├── elf/           # program image validation
-│   ├── acpi/          # finds PCIe configuration space
+│   ├── acpi/          # finds PCIe configuration space and the IOMMU
 │   ├── pci/           # PCI enumeration
 │   ├── uart/          # 16550 serial driver logic
+│   ├── vtd/           # Intel VT-d register encodings
 │   ├── loader/        # which pages a program needs
 │   ├── server/        # server runtime: receive loop, program building
 │   ├── sys/           # user-side system calls

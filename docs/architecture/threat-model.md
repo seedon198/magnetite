@@ -79,6 +79,13 @@ The one device a task can drive is COM2, through eight I/O ports checked on
 every access; a serial port cannot reach memory
 ([ADR 0026](../adr/0026-io-port-capability.md)).
 
+On a machine with an Intel IOMMU, the kernel turns it on with nothing mapped,
+so no device can reach memory
+([ADR 0028](../adr/0028-iommu-default-deny.md)). DMA is open until that point
+in boot. Reserved ranges the firmware asks for are blocked too. Interrupts are
+not remapped. On a machine without one (or with only an AMD IOMMU), devices
+are not blocked, and no capability that allows DMA may be given out.
+
 ## Out of scope (currently)
 
 - Physical attacks (DMA/Thunderbolt, cold boot, evil maid) beyond basic IOMMU
