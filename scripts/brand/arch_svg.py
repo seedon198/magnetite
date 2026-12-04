@@ -40,10 +40,10 @@ def boxes(y, h, items):
 y = 24
 layer(y, 112, "User space · ring 3", "isolated servers, least privilege")
 boxes(y + 38, 62, [
-    ("User tasks", ["ring-3 entry works", "first task: #82"], False),
-    ("Drivers", ["devmgr, virtio, NIC", "as servers (M5-M6)"], True),
+    ("Root server", ["starts the servers", "with least privilege"], False),
+    ("Drivers", ["serial, virtio disk", "and net; PCI list"], False),
     ("Network stack", ["sandboxed parsing", "(M6)"], True),
-    ("Filesystem", ["VFS server", "(M5)"], True),
+    ("Filesystem", ["VFS server", "(not scheduled)"], True),
     ("Security tools", ["scripting runtime,", "native tools (M7)"], True),
 ])
 
@@ -54,10 +54,10 @@ text(W / 2, y + 22, "syscall / sysret  ·  capability invocation  ·  synchronou
 y = 198
 layer(y, 150, "Kernel · ring 0", "#![deny(unsafe_code)] · linker glue only in boot/")
 boxes(y + 38, 96, [
-    ("Capabilities", ["CNode capability space", "Untyped memory + retype", "rights-checked invoke", "attenuate-only rights"], False),
+    ("Capabilities", ["CNode capability space", "Untyped memory + retype", "rights-checked invoke", "revoke, no widening"], False),
     ("Scheduling", ["threads, context switch", "round-robin policy", "LAPIC timer preemption", ""], False),
     ("Memory", ["frame allocator (bitmap)", "own page tables, HHDM", "W^X, NX, KASLR", "guard pages, heap"], False),
-    ("IPC", ["Endpoint send / recv", "call / reply", "capability transfer", "badges"], False),
+    ("IPC", ["Endpoint send / recv", "call / reply", "capability transfer", "notifications"], False),
 ])
 
 y = 362
@@ -76,9 +76,9 @@ rect(24, y, W - 48, 34, PANEL, LINE, rx=6)
 text(W / 2, y + 22, "Limine (UEFI + BIOS)  →  x86-64 hardware  ·  QEMU q35", 12.5, MUTED, 500, "middle")
 
 y = 536
-text(24, y + 18, "Pure no_std libraries, unit-tested on the host:", 12, MUTED)
+text(24, y + 18, "Pure libraries, host-tested, such as:", 12, MUTED)
 x = 314
-for name in ["capability", "sched", "frame-alloc", "page-table", "boot-info"]:
+for name in ["capability", "ipc", "sched", "loader", "pci", "vtd", "virtio"]:
     w = 14 + 7.4 * len(name)
     rect(x, y + 3, round(w, 1), 22, BOX, "#4a5568", rx=11)
     text(round(x + w / 2, 1), y + 18, name, 11.5, OK, 500, "middle", MONO)

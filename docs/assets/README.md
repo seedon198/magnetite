@@ -6,7 +6,7 @@
 | `brand/banner-{light,dark}.svg` | README header: the tile with the name beneath | `scripts/brand/build_brand.py` |
 | `brand/icon.svg` | Small "Fe" mark for favicons and avatars | `scripts/brand/build_brand.py` |
 | `brand/social-preview.{svg,png}` | 1280×640 GitHub social preview | `scripts/brand/build_brand.py` |
-| `boot.gif` | A real UEFI boot, recorded from the serial console with real timing | `scripts/brand/boot_gif.sh` |
+| `boot.gif` | A real UEFI boot, recorded from the serial console, with repetitive lines left out | `scripts/brand/boot_gif.sh` |
 | `architecture.svg` | Layer diagram of the kernel | `scripts/brand/arch_svg.py` |
 | `boot-sequence.svg` | Boot flow from firmware to `kmain`'s steps | `scripts/brand/boot_svg.py` |
 | `dev-toolchain.svg`, `interrupt-flow.svg`, `timer-preemption.svg` | Step-by-step flows in the development and interrupts docs | `scripts/brand/flow_svg.py` |
@@ -24,7 +24,7 @@ python3 -m venv .venv && .venv/bin/pip install fonttools
 
 # boot recording (needs qemu, agg from asciinema, and ffmpeg); build from a
 # clean tree so the banner's version is not marked dirty
-cargo xtask iso && scripts/brand/boot_gif.sh docs/assets/boot.gif
+KERNEL_PROFILE=release cargo xtask iso && scripts/brand/boot_gif.sh docs/assets/boot.gif
 
 python3 scripts/brand/arch_svg.py docs/assets/architecture.svg
 python3 scripts/brand/boot_svg.py docs/assets/boot-sequence.svg
