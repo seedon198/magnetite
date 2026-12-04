@@ -21,6 +21,11 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **A root server** ([ADR 0027](docs/adr/0027-root-server.md)): `user/root`
+  starts the device manager and the serial driver and stays, so servers are
+  running after boot. The device manager now answers which device is which.
+  The boot checks moved to `user/checks`, which runs first and is reclaimed
+  as before.
 - **A serial driver in user space**
   ([ADR 0026](docs/adr/0026-io-port-capability.md)): an `IoPort` capability
   covers COM2's ports, and `user/serial`, loaded by the root task, drives the

@@ -1,11 +1,10 @@
-//! Embed the programs the root task loads (ADR 0024). `xtask` names each ELF
-//! in a variable; without it (clippy, say) the image is empty, which the root
-//! task's loader refuses at boot.
+//! Embed the servers the root server starts (ADR 0027). `xtask` names each
+//! ELF in a variable; without it (clippy, say) the image is empty, which the
+//! loader refuses at boot.
 
 fn main() {
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     for (variable, name) in [
-        ("MAGNETITE_HELLO", "hello.elf"),
         ("MAGNETITE_DEVMGR", "devmgr.elf"),
         ("MAGNETITE_SERIAL", "serial.elf"),
     ] {

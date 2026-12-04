@@ -330,7 +330,7 @@ extern "C" fn kmain_guarded(_: u64) -> ! {
             "cooperative scheduling"
         }
     );
-    info!("kernel: idling (timer running; user demo tasks exited)");
+    info!("kernel: idling (timer running; user servers waiting)");
 
     hal::cpu::halt_loop();
 }
@@ -339,7 +339,7 @@ extern "C" fn kmain_guarded(_: u64) -> ! {
 /// be handed out: it lies outside every usable region (Limine reports it as
 /// `KernelAndModules`).
 fn check_modules(boot_info: &BootInfo) {
-    for name in ["root", "fault"] {
+    for name in ["checks", "root", "fault"] {
         // A missing or malformed program is not fatal (ADR 0019 decision 1):
         // the loader refuses it later and the kernel boots on without it.
         let Some(m) = boot_info.module(name) else {
@@ -361,7 +361,8 @@ fn check_modules(boot_info: &BootInfo) {
     }
     let size = |name| boot_info.module(name).map_or(0, |m| m.size);
     info!(
-        "boot: modules root ({} bytes), fault ({} bytes)",
+        "boot: modules checks ({} bytes), root ({} bytes), fault ({} bytes)",
+        size("checks"),
         size("root"),
         size("fault")
     );

@@ -112,3 +112,18 @@ fn stops_at_the_end_of_the_space_and_on_failure() {
     s.broken = Some(at(3, 0, 0));
     assert_eq!(scan(&mut s, |_| {}), Err(()));
 }
+
+#[test]
+fn a_function_survives_a_reply() {
+    let f = Function {
+        bus: 3,
+        device: 31,
+        function: 7,
+        vendor: 0x8086,
+        device_id: 0x2922,
+        class: 0x01,
+        subclass: 0x06,
+    };
+    assert_eq!(Function::from_words(f.to_words()), Some(f));
+    assert_eq!(Function::from_words([0; 4]), None, "no such function");
+}

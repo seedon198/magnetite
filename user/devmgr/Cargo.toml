@@ -15,4 +15,5 @@ bench = false
 
 [dependencies]
 pci = { path = "../../libs/pci" }
+server = { path = "../../libs/server" }
 sys = { path = "../../libs/sys" }

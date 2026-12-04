@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boot the kernel ISO headless in QEMU and assert the whole boot succeeds: the
-# serial console shows the root task's success line and `ready:`, which `kmain`
+# serial console shows the boot checks' success, the root server running and `ready:`, which `kmain`
 # logs only after every boot-time self-check has passed. Fails at once if the
 # kernel panics. Exits 0 on success.
 #
@@ -28,7 +28,8 @@ cd "$(dirname "$0")/.."
 MODE="${1:-bios}"
 MARKERS=(
     '^\[INFO\] pci: configuration space at '
-    '^\[INFO\] task: root task confined'
+    '^\[INFO\] task: boot checks confined'
+    '^\[INFO\] task: the root server is running'
     '^\[INFO\] ready: '
 )
 PANIC_MARKER="KERNEL PANIC"
@@ -122,7 +123,7 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
             echo "$unexpected" >&2
             exit 1
         fi
-        echo "boot-test[$MODE]: PASS - the root task passed and the kernel is ready"
+        echo "boot-test[$MODE]: PASS - the checks passed, the root server is running and the kernel is ready"
         exit 0
     fi
     if ! kill -0 "$qpid" 2>/dev/null; then

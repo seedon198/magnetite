@@ -109,6 +109,88 @@ impl Slots {
     }
 }
 
+/// Where a started program's stack goes, and its size.
+const STACK_TOP: u64 = 0x80_0000;
+const STACK_PAGES: u64 = 2;
+/// Slots in a started program's CNode.
+const CNODE_SLOTS: u64 = 8;
+
+/// The slots a program is built in.
+#[derive(Debug, Clone, Copy)]
+pub struct Layout {
+    /// The Untyped that pays for it; revoking it takes the program back.
+    pub untyped: u64,
+    /// Empty, for its CNode.
+    pub cnode: u64,
+    /// Empty, for its address space.
+    pub space: u64,
+    /// Empty, for its Thread.
+    pub thread: u64,
+}
+
+/// Why a program did not start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartError {
+    /// The image or its pages.
+    Load(loader::Error<SysError>),
+    /// Its objects, capabilities or Thread.
+    Kernel(SysError),
+}
+
+/// Build the program in `image` and start it, holding `caps`: for each, a
+/// copy of the caller's slot, in its slot, with these rights. Its frames and
+/// tables take slots from `slots`; `own_space` and `fill_at` are as in
+/// [`Builder`].
+///
+/// # Errors
+/// The first failure; what was already built stays until the Untyped is
+/// revoked.
+pub fn start<K: Kernel>(
+    kernel: &mut K,
+    slots: &mut Slots,
+    layout: Layout,
+    own_space: u64,
+    fill_at: u64,
+    image: &[u8],
+    caps: &[(u64, u64, Rights)],
+) -> Result<(), StartError> {
+    let Layout {
+        untyped,
+        cnode,
+        space,
+        thread,
+    } = layout;
+    let invoke =
+        |k: &mut K, slot, l, args: &[u64]| k.invoke(slot, l, args).map_err(StartError::Kernel);
+    for (kind, at, size) in [
+        (ObjectKind::CNode, cnode, Some(CNODE_SLOTS)),
+        (ObjectKind::AddressSpace, space, None),
+        (ObjectKind::Thread, thread, None),
+    ] {
+        let args = [kind_code(kind), 1, at, size.unwrap_or(0)];
+        let used = if size.is_some() { 4 } else { 3 };
+        invoke(kernel, untyped, label::UNTYPED_RETYPE, &args[..used])?;
+    }
+    let mut builder = Builder {
+        kernel: &mut *kernel,
+        slots,
+        untyped,
+        space,
+        own_space,
+        fill_at,
+    };
+    let entry = loader::load(image, 1 << 47, STACK_TOP, STACK_PAGES, &mut builder)
+        .map_err(StartError::Load)?;
+    for &(src, dst, rights) in caps {
+        let args = [src, dst, u64::from(rights.bits())];
+        invoke(kernel, cnode, label::CNODE_COPY, &args)?;
+    }
+    // As `_start` expects: it aligns the stack itself.
+    let config = [cnode, space, entry, STACK_TOP];
+    invoke(kernel, thread, label::THREAD_CONFIGURE, &config)?;
+    invoke(kernel, thread, label::THREAD_RESUME, &[])
+}
+
 /// What building an address space needs from the kernel.
 pub trait Kernel {
     /// Invoke method `label` on the object in `slot`.

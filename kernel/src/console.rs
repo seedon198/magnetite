@@ -35,13 +35,19 @@ const ORIGIN: CapId = CapId(2);
 /// Stack for the server thread (it formats log lines).
 const STACK_BYTES: usize = 16 * 1024;
 
-/// The line the root task sends when every one of its checks held.
-const ROOT_PASSED_LINE: &[u8] = b"root: confinement checks passed";
-/// The root task's console badge.
-pub const ROOT_BADGE: u64 = 1;
+/// The line the checks task sends when every one of its checks held, and the
+/// one the root server sends when its servers are up (ADR 0027).
+const CHECKS_PASSED_LINE: &[u8] = b"checks: confinement checks passed";
+const SERVING_LINE: &[u8] = b"root: servers running";
+/// The checks task's console badge; what it starts shares it.
+pub const CHECKS_BADGE: u64 = 1;
+/// The root server's console badge, likewise.
+pub const ROOT_BADGE: u64 = 2;
 
-/// Set when the root task reports that all its checks passed.
-pub static ROOT_PASSED: AtomicBool = AtomicBool::new(false);
+/// Set when the checks task reports that all its checks passed.
+pub static CHECKS_PASSED: AtomicBool = AtomicBool::new(false);
+/// Set when the root server reports its servers running.
+pub static SERVING: AtomicBool = AtomicBool::new(false);
 
 /// Create the console endpoint and start the server as kernel thread `t`.
 /// Returns the slot of the endpoint's original capability, which every
@@ -107,8 +113,11 @@ impl Line {
     fn flush(&mut self) {
         let text = &self.buf[..self.len];
         crate::info!("console[{}]: {}", self.badge, Lossy(text));
-        if self.badge == ROOT_BADGE && text == ROOT_PASSED_LINE {
-            ROOT_PASSED.store(true, Ordering::Release);
+        if self.badge == CHECKS_BADGE && text == CHECKS_PASSED_LINE {
+            CHECKS_PASSED.store(true, Ordering::Release);
+        }
+        if self.badge == ROOT_BADGE && text == SERVING_LINE {
+            SERVING.store(true, Ordering::Release);
         }
         self.len = 0;
     }

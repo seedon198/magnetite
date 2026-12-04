@@ -108,10 +108,20 @@ name = "uart"
 version = "0.0.1"
 
 [[package]]
+name = "user-checks"
+version = "0.0.1"
+dependencies = [
+ "pci",
+ "server",
+ "sys",
+]
+
+[[package]]
 name = "user-devmgr"
 version = "0.0.1"
 dependencies = [
  "pci",
+ "server",
  "sys",
 ]
 
@@ -134,7 +144,7 @@ dependencies = [
 name = "user-root"
 version = "0.0.1"
 dependencies = [
- "loader",
+ "pci",
  "server",
  "sys",
 ]
