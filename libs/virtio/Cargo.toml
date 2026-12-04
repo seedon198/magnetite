@@ -1,0 +1,8 @@
+[package]
+name = "virtio"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure virtio 1.x block driver over an abstract bus (no unsafe, host-testable)."
+publish = false

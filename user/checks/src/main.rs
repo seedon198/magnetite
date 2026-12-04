@@ -439,6 +439,7 @@ fn start(image: &[u8], caps: &[(u64, u64, sys::Rights)]) -> bool {
         cnode: H_CNODE,
         space: H_SPACE,
         thread: H_THREAD,
+        slots: server::CNODE_SLOTS,
     };
     let kernel = &mut Syscalls;
     let started = server::start(kernel, &mut slots, layout, sys::SPACE, FILL_AT, image, caps);

@@ -172,6 +172,7 @@ const PROGRAM: Layout = Layout {
     cnode: 11,
     space: SPACE,
     thread: 12,
+    slots: 8,
 };
 
 #[test]
@@ -188,6 +189,18 @@ fn start_gives_the_program_its_capabilities_before_it_runs() {
     let resumed = at(&Did::Invoke(12, label::THREAD_RESUME, vec![]));
     assert!(copied < resumed);
     assert_eq!(resumed, k.did.len() - 1);
+}
+
+#[test]
+fn start_makes_a_cnode_as_big_as_asked() {
+    let (mut k, mut slots) = (Recorder::default(), Slots::new(20, 60));
+    let bigger = Layout {
+        slots: 32,
+        ..PROGRAM
+    };
+    start(&mut k, &mut slots, bigger, OWN, FILL, &test_image(), &[]).unwrap();
+    let cnode = vec![kind_code(ObjectKind::CNode), 1, 11, 32];
+    assert_eq!(k.did[0], Did::Invoke(UT, label::UNTYPED_RETYPE, cnode));
 }
 
 #[test]

@@ -26,6 +26,11 @@
 # (ADR 0029). `uefi-nointremap` boots an IOMMU without interrupt remapping,
 # where devices are not confined, and `uefi-noiommu` a machine without one.
 #
+# Every mode but `uefi-nopit` attaches a virtio disk with known contents. Where
+# devices are confined, the disk driver in user space must read it and write
+# its second sector, which is checked in the image file; where they are not,
+# the image must be untouched (ADR 0031).
+#
 # Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu|uefi-nointremap>
 set -euo pipefail
 
@@ -89,6 +94,29 @@ else
         '^\[INFO\] iommu: blocked a test DMA'
     )
 fi
+
+# The disk, after the other devices so their places do not move.
+DISK="build/disk-${MODE}.img"
+WRITTEN=''
+if [[ "$MODE" != uefi-nopit ]]; then
+    : > "$DISK"
+    printf 'MAGNETITE-DISK-0' > "$DISK"
+    dd if=/dev/zero of="$DISK" bs=512 seek=64 count=0 2>/dev/null
+    qemu_args+=(-drive "if=none,id=disk0,format=raw,file=${DISK}"
+        -device virtio-blk-pci,drive=disk0,disable-legacy=on,iommu_platform=on)
+fi
+case "$MODE" in
+    uefi-nopit)
+        MARKERS+=('^\[INFO\] console\[2\]: root: no disk; no disk driver')
+        ;;
+    uefi-noiommu | uefi-nointremap)
+        MARKERS+=('^\[INFO\] console\[2\]: root: the disk cannot be claimed')
+        ;;
+    *)
+        WRITTEN=written-by-root
+        MARKERS+=('^\[INFO\] console\[2\]: root: the disk reads and writes')
+        ;;
+esac
 
 case "$MODE" in
     bios)
@@ -154,6 +182,14 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
             echo "boot-test[$MODE]: FAIL - the boot logged unexpected warnings:" >&2
             echo "$unexpected" >&2
             exit 1
+        fi
+        if [[ "$MODE" != uefi-nopit ]]; then
+            # The second sector, from outside the machine.
+            sector="$(dd if="$DISK" bs=512 skip=1 count=1 2>/dev/null | tr -d '\0\n')"
+            if [[ "$sector" != "$WRITTEN" ]]; then
+                echo "boot-test[$MODE]: FAIL - the disk's second sector is '$sector', not '$WRITTEN'" >&2
+                exit 1
+            fi
         fi
         echo "boot-test[$MODE]: PASS - the checks passed, the root server is running and the kernel is ready"
         exit 0
