@@ -111,7 +111,7 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 - [x] An Intel IOMMU blocks all DMA by default ([ADR 0028](adr/0028-iommu-default-deny.md))
 - [x] Interrupt remapping blocks every device interrupt ([ADR 0029](adr/0029-interrupt-remapping.md))
 - [x] Claim a PCI device and reach its registers ([ADR 0030](adr/0030-pci-device-capability.md))
-- [ ] DMA mappings for a claimed device (ADR 0030)
+- [x] DMA mappings for a claimed device (ADR 0030)
 - [ ] virtio drivers (net, block) as servers - QEMU bring-up
 - [ ] Real NIC drivers (Intel e1000e / Realtek) for generic laptops
 - [ ] NVMe and xHCI (USB) drivers as servers

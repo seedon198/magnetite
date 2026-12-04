@@ -90,9 +90,9 @@ impl Unit {
     ///
     /// # Errors
     /// [`Error::NoMemory`] or [`Error::Timeout`].
-    pub fn block_all(&mut self, hhdm: u64) -> Result<(), Error> {
-        // A zeroed frame, never freed: every entry is "not present".
-        let root = self.table(hhdm)?;
+    pub fn block_all(&mut self, hhdm: u64, root: u64) -> Result<(), Error> {
+        // The caller's root table, whose entries decide what any device
+        // reaches: nothing, until a context entry is written.
         // Firmware may have left its own queue on.
         if self.read32(vtd::GSTS) & vtd::QUEUED_INVALIDATION != 0 {
             self.set(0, vtd::QUEUED_INVALIDATION);
@@ -122,6 +122,26 @@ impl Unit {
         }
         self.set(vtd::TRANSLATION, 0);
         self.wait(|| self.read32(vtd::GSTS) & vtd::TRANSLATION != 0)
+    }
+
+    /// The unit's capabilities.
+    #[must_use]
+    pub fn capabilities(&self) -> Capabilities {
+        self.capabilities
+    }
+
+    /// Drop every cached context entry and translation, draining transfers in
+    /// flight, and return once that is done. For after a table changes.
+    ///
+    /// # Errors
+    /// [`Error::Unsupported`] or [`Error::Timeout`].
+    pub fn invalidate_translations(&self) -> Result<(), Error> {
+        let queue = self.queue.ok_or(Error::Unsupported)?;
+        if self.capabilities.needs_write_buffer_flush() {
+            self.set(vtd::WRITE_BUFFER_FLUSH, 0);
+            self.wait(|| self.read32(vtd::GSTS) & vtd::WRITE_BUFFER_FLUSH == 0)?;
+        }
+        self.invalidate(queue, &[Descriptor::CONTEXTS, Descriptor::IOTLB])
     }
 
     /// Give the unit an interrupt remapping table with no entries and turn
@@ -257,8 +277,10 @@ impl Unit {
     }
 }
 
-/// Write the page at `virt` back to memory, for a unit that does not snoop.
-fn flush(virt: u64) {
+/// Write the mapped page at `virt` back to memory, for a unit that does not
+/// snoop the CPU caches.
+pub fn flush(virt: u64) {
+    assert!(virt.is_multiple_of(PAGE), "vtd: not a page");
     for line in (virt..virt + PAGE).step_by(64) {
         // SAFETY: the page is a mapped frame; flushing a line changes no data.
         unsafe { _mm_clflush(line as *const u8) };

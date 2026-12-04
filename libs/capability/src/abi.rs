@@ -279,6 +279,9 @@ pub mod label {
     pub const PCI_DEVICE_FRAME: u32 = 20;
     /// Switch a PciDevice on (`mr0` = 1) or off (0).
     pub const PCI_DEVICE_SET: u32 = 21;
+    /// Map the Frame in slot `mr0` at address `mr1` of a PciDevice's DMA
+    /// window with `mr2` rights.
+    pub const PCI_DEVICE_MAP_DMA: u32 = 22;
 }
 
 /// The ABI code of an object kind.
@@ -495,6 +498,14 @@ pub fn decode_method(info: MessageInfo, mr: [u64; MSG_REGISTERS]) -> Result<Meth
                     1 => true,
                     _ => return Err(SysError::Unsupported),
                 },
+            }
+        }
+        label::PCI_DEVICE_MAP_DMA => {
+            need(3)?;
+            Method::PciDeviceMapDma {
+                frame: slot(mr[0])?,
+                address: mr[1],
+                rights: rights(mr[2])?,
             }
         }
         label::DEVICE_REGION_FRAME => {
@@ -730,7 +741,7 @@ mod tests {
     #[test]
     fn unknown_label_is_invalid_syscall() {
         assert_eq!(msg(0, 4, [0; 4]), Err(SysError::InvalidSyscall));
-        assert_eq!(msg(22, 4, [0; 4]), Err(SysError::InvalidSyscall));
+        assert_eq!(msg(23, 4, [0; 4]), Err(SysError::InvalidSyscall));
     }
 
     #[test]

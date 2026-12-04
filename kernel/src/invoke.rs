@@ -77,7 +77,8 @@ pub fn invoke(
             let claim = crate::device::check(reg, function).ok_or(InvokeError::Unsupported)?;
             let mut ut = hal::object::load_untyped(ut_cap.object, hhdm);
             let page = hal::paging::PAGE;
-            let base = hal::object::retype(&mut ut, page, page, 1, hhdm)
+            let size = crate::device::TABLE_PAGES * page;
+            let base = hal::object::retype(&mut ut, size, page, 1, hhdm)
                 .ok_or(InvokeError::OutOfMemory)?;
             let obj = ObjectRef::new(ObjectKind::PciDevice, base);
             // A refusal leaves the Untyped as it was.
@@ -105,6 +106,33 @@ pub fn invoke(
         }
         Method::PciDeviceSet { on } => {
             crate::device::set(cap.object, on).ok_or(InvokeError::Unsupported)?;
+            Ok(InvokeOk::Done)
+        }
+        Method::PciDeviceMapDma {
+            frame,
+            address,
+            rights,
+        } => {
+            let f = slot(reg, frame)?;
+            let mut e = reg.entry(f).ok_or(InvokeError::Cap(CapError::Empty))?;
+            if e.cap.object.kind != ObjectKind::Frame {
+                return Err(InvokeError::WrongObject);
+            }
+            if !e.cap.allows(rights) || !crate::device::dma_rights(rights) {
+                return Err(InvokeError::Cap(CapError::NotPermitted));
+            }
+            if mapped(&e.cap) {
+                return Err(InvokeError::AlreadyMapped);
+            }
+            let write = rights.contains(Rights::WRITE);
+            let m = crate::device::map_dma(cap.object, address, e.cap.object.phys, write).map_err(
+                |e| match e {
+                    crate::device::MapError::Address => InvokeError::Unsupported,
+                    crate::device::MapError::Occupied => InvokeError::AlreadyMapped,
+                },
+            )?;
+            e.cap.badge = m.pack();
+            reg.set(f, Some(e));
             Ok(InvokeOk::Done)
         }
         Method::DeviceRegionFrame { offset, dst } => {
@@ -265,7 +293,7 @@ pub fn invoke(
             if !e.cap.allows(rights) || !rights.contains(Rights::READ) || rights.contains(wx) {
                 return Err(InvokeError::Cap(CapError::NotPermitted));
             }
-            if crate::vspace::mapping(&e.cap).is_some() {
+            if mapped(&e.cap) {
                 return Err(InvokeError::AlreadyMapped);
             }
             let (asid, generation) =
@@ -297,6 +325,7 @@ pub fn invoke(
         }
         Method::FrameUnmap => {
             crate::vspace::unmap(&cap, hhdm);
+            crate::device::unmap_dma(&cap);
             let mut e = reg.entry(at).expect("invoke: the invoked capability");
             e.cap.badge = 0;
             reg.set(at, Some(e));
@@ -406,4 +435,9 @@ pub fn invoke_current(
             InvokeOk::Phys(_) => [kind_code(ObjectKind::Frame), hal::paging::PAGE, 0, 0],
         })
     })
+}
+
+/// Whether a Frame capability is already mapped, for the CPU or for a device.
+fn mapped(cap: &capability::Capability<ObjectRef>) -> bool {
+    crate::vspace::mapping(cap).is_some() || crate::device::dma_mapping(cap).is_some()
 }

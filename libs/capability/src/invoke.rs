@@ -185,6 +185,17 @@ pub enum Method {
         /// On.
         on: bool,
     },
+    /// Let this PciDevice's DMA reach the Frame in slot `frame` at `address`
+    /// in its window, with `rights`: `READ`, or `READ` and `WRITE`. The Frame
+    /// capability records the mapping; `FrameUnmap` or its deletion undoes it.
+    PciDeviceMapDma {
+        /// The Frame's slot.
+        frame: CapId,
+        /// The page-aligned address the device uses.
+        address: u64,
+        /// What the device may do.
+        rights: Rights,
+    },
     /// Signal a Notification: OR `bits` into its signal word.
     NotificationSignal {
         /// Bits to set.
@@ -249,7 +260,9 @@ impl Method {
             Method::DeviceRegionFrame { .. } => ObjectKind::DeviceRegion,
             Method::IoPortRead { .. } | Method::IoPortWrite { .. } => ObjectKind::IoPort,
             Method::DeviceClaim { .. } => ObjectKind::DeviceControl,
-            Method::PciDeviceFrame { .. } | Method::PciDeviceSet { .. } => ObjectKind::PciDevice,
+            Method::PciDeviceFrame { .. }
+            | Method::PciDeviceSet { .. }
+            | Method::PciDeviceMapDma { .. } => ObjectKind::PciDevice,
             Method::ThreadConfigure { .. } | Method::ThreadResume | Method::ThreadSuspend => {
                 ObjectKind::Thread
             }
@@ -278,7 +291,8 @@ impl Method {
             | Method::AddressSpaceMapFrame { .. }
             | Method::FrameUnmap
             | Method::DeviceRegionFrame { .. }
-            | Method::PciDeviceFrame { .. } => Rights::MAP,
+            | Method::PciDeviceFrame { .. }
+            | Method::PciDeviceMapDma { .. } => Rights::MAP,
             Method::ThreadConfigure { .. } | Method::ThreadResume | Method::ThreadSuspend => {
                 Rights::WRITE
             }

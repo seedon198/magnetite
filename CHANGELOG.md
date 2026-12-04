@@ -21,6 +21,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **DMA mappings** (ADR 0030, second part): a claimed device reaches the
+  Frames its driver maps into a 2 MiB window, and no other memory. The boot
+  checks have QEMU's `edu` device make real transfers. The first programs now
+  get 512 KiB of Untyped memory.
 - **Claiming a PCI device** ([ADR 0030](docs/adr/0030-pci-device-capability.md),
   first part): a `DeviceControl` capability makes a `PciDevice` for one
   function, which gives out its register pages and switches it on. Refused

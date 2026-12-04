@@ -93,6 +93,15 @@ Frame capability is revoked. Without confinement the claim is refused.
   which are reclaimed before the root server starts, and the root server.
 - Up to 8 functions can be claimed at once.
 
+*As built (DMA):*
+- A claim takes 16 KiB: up to four levels of tables, three where the unit
+  allows 39-bit addresses. The window is addresses 0 to 2 MiB.
+- All units share one root table and one context table for bus 0. Every map
+  and unmap invalidates all cached translations. A unit that does not finish
+  an invalidation panics the kernel, since the memory could be reused.
+- `FrameUnmap` removes a DMA mapping too.
+- The first programs get 512 KiB of Untyped memory, up from 256 KiB.
+
 ## Consequences
 
 - A driver reaches its own device's registers and the Frames it mapped.

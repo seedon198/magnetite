@@ -44,9 +44,9 @@ const ROOT_STACK_SLOT: usize = 7;
 /// Yields the kernel gives the root server to report.
 const SERVING_WAIT_YIELDS: u32 = 100_000;
 
-/// Slots in the root task's CNode, and its Untyped memory in frames (64 KiB).
+/// Slots in the root task's CNode, and its Untyped memory in frames (512 KiB).
 const ROOT_SLOTS: usize = 64;
-const ROOT_UNTYPED_FRAMES: usize = 64;
+const ROOT_UNTYPED_FRAMES: usize = 128;
 
 /// Each task's entry point, for its first switch into ring 3.
 static ENTRY: [AtomicU64; thread::MAX] = [const { AtomicU64::new(0) }; thread::MAX];
@@ -183,7 +183,7 @@ const ROOT_SPACE: CapId = CapId(5);
 
 /// Create a first task (the checks, then the root server; ADR 0027) as thread
 /// `t` (ADR 0019 decision 7): a 64-slot CNode
-/// holding exactly its CNode (slot 1, `READ|WRITE`), 64 KiB of Untyped memory
+/// holding exactly its CNode (slot 1, `READ|WRITE`), 512 KiB of Untyped memory
 /// (slot 2, `RETYPE`) and a send-only console capability with `badge`
 /// (slot 3), minted from the console endpoint's original at `console`, with
 /// slot 0 empty; then load `image` into it.
