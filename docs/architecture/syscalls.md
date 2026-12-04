@@ -74,6 +74,9 @@ the result in the message registers.
 | 16 | `DeviceRegionFrame` | DeviceRegion (`MAP`) | `mr0` page-aligned offset, `mr1` dst | none |
 | 17 | `IoPortRead` | IoPort (`READ`) | `mr0` offset | `mr0` byte |
 | 18 | `IoPortWrite` | IoPort (`WRITE`) | `mr0` offset, `mr1` byte | none |
+| 19 | `DeviceClaim` | DeviceControl (`WRITE`) | `mr0` Untyped slot, `mr1` function number, `mr2` dst | none |
+| 20 | `PciDeviceFrame` | PciDevice (`MAP`) | `mr0` BAR, `mr1` page-aligned offset, `mr2` dst | none |
+| 21 | `PciDeviceSet` | PciDevice (`WRITE`) | `mr0` 1 on, 0 off | none |
 
 - A CNode method works on the CNode the invoked capability names: a
   destination slot, and the slot a delete or revoke names, are there, while a
@@ -110,7 +113,8 @@ the result in the message registers.
   keeping that one. It makes at most 64 deletions per call, then fails with
   `Again` if more remain: call it again to continue (`sys::revoke` loops).
 - Kind codes: Untyped 0, CNode 1, Frame 2, Endpoint 3, Notification 4,
-  AddressSpace 5, Thread 6, PageTable 7, DeviceRegion 8, DeviceFrame 9, IoPort 10.
+  AddressSpace 5, Thread 6, PageTable 7, DeviceRegion 8, DeviceFrame 9, IoPort 10,
+  DeviceControl 11, PciDevice 12.
 - **I/O ports** ([ADR 0026](../adr/0026-io-port-capability.md)): an IoPort
   names a range, made by the kernel for COM2 only. Offsets outside it are
   `Unsupported`. It cannot be retyped, and copies cover the same range.
@@ -166,6 +170,7 @@ reclaimed, and `user/root`, the root server, which stays. Each starts with a
 | 2 | 256 KiB of Untyped memory | `RETYPE` |
 | 3 | the console endpoint, badge 1 (checks) or 2 (root) | `SEND` only |
 | 5 | its own address space | `MAP`, `READ` |
+| 61 | the authority to claim PCI functions ([ADR 0030](../adr/0030-pci-device-capability.md)) | `WRITE` |
 | 62 | COM2's I/O ports | `READ`, `WRITE` |
 | 63 | PCIe configuration space, if the machine has it | `MAP` |
 

@@ -70,11 +70,16 @@ else
     intremap=on
     if [[ "$MODE" == uefi-nointremap ]]; then
         intremap=off
-        MARKERS+=('^\[INFO\] iommu: devices are not confined')
+        MARKERS+=(
+            '^\[INFO\] iommu: devices are not confined'
+            '^\[INFO\] pci: claim refused, devices are not confined'
+        )
     else
         MARKERS+=(
             '^\[INFO\] iommu: blocked a test interrupt'
             '^\[INFO\] iommu: devices are confined'
+            '^\[INFO\] pci: claimed 00:03.0'
+            '^\[INFO\] pci: released 00:03.0'
         )
     fi
     # The IOMMU must come before the devices it translates.

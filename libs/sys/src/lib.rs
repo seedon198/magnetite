@@ -34,6 +34,8 @@ pub const SPACE: u64 = 5;
 pub const DEVICES: u64 = 63;
 /// COM2's I/O ports, an IoPort (`READ`, `WRITE`; ADR 0026).
 pub const COM2: u64 = 62;
+/// The authority to claim PCI functions, a DeviceControl (`WRITE`; ADR 0030).
+pub const DEVICE_CONTROL: u64 = 61;
 /// Slots in the root task's CNode.
 pub const ROOT_SLOTS: u64 = 64;
 
@@ -213,6 +215,12 @@ pub fn print(console: u64, s: &str) -> Result<(), SysError> {
 /// mapped. A bad address ends the program.
 pub fn read_device(addr: u64) -> u32 {
     arch::read_u32(addr)
+}
+
+/// Write the 32-bit device register at `addr`, in a page the program has
+/// mapped writable. A bad address ends the program.
+pub fn write_device(addr: u64, value: u32) {
+    arch::write_u32(addr, value);
 }
 
 /// Debugging aids for the kernel's confinement tests.

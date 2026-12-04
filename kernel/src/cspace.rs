@@ -288,6 +288,10 @@ impl Dying {
             crate::vspace::free(d.cap.object);
             return;
         }
+        if d.last && d.cap.object.kind == ObjectKind::PciDevice {
+            crate::device::release(d.cap.object);
+            return;
+        }
         if d.last && d.cap.object.kind == ObjectKind::Thread {
             if let Some(t) = crate::thread::of_object(d.cap.object) {
                 r.detach(t);

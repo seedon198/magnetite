@@ -68,10 +68,15 @@ powerful, not unconfined.
 
 ## Device access
 
-No task can write a device register or PCI configuration space
-([ADR 0025](../adr/0025-pci-configuration-access.md)): device pages are
-mapped read-only and uncached, so no task can move a device's registers or
-enable bus mastering. Write access waits for a decision on DMA.
+No task can write PCI configuration space
+([ADR 0025](../adr/0025-pci-configuration-access.md)), so no task can move a
+device's registers. The holder of a `DeviceControl` capability (the boot
+checks and the root server) can claim a function on bus 0, only on a machine
+where devices are confined. Its holder can write that device's registers,
+except the pages with its interrupt table, and have the kernel switch it on
+([ADR 0030](../adr/0030-pci-device-capability.md)). Its DMA stays blocked.
+Devices may still reach each other's registers without passing the IOMMU, and
+the firmware's register addresses are trusted.
 After boot, the root server holds the hardware capabilities and the servers
 it started keep their parts of them
 ([ADR 0027](../adr/0027-root-server.md)), so the root server is trusted.

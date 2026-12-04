@@ -5,6 +5,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use boot_info::BootInfo;
+use hal::sync::SpinLock;
 use hal::vtd::Unit;
 
 use crate::KERNEL_SPACE;
@@ -17,6 +18,19 @@ const PROBE_VA: u64 = 0xffff_fe00_0020_0000;
 /// Whether devices can reach neither memory nor the CPU without being given
 /// the means (ADR 0029).
 static CONFINED: AtomicBool = AtomicBool::new(false);
+
+/// Where the units' registers are: (start, length) of each, for what must
+/// never be given to a driver.
+static UNITS: SpinLock<[Option<u64>; acpi::MAX_UNITS]> = SpinLock::new([None; acpi::MAX_UNITS]);
+
+/// Whether the page at `phys` is a remapping unit's.
+pub fn covers(phys: u64) -> bool {
+    UNITS
+        .lock()
+        .iter()
+        .flatten()
+        .any(|&base| (base..base + hal::vtd::WINDOW).contains(&phys))
+}
 
 /// The one answer every grant of DMA must check first.
 pub fn confined() -> bool {
@@ -43,6 +57,9 @@ pub fn init(boot_info: &BootInfo) {
             return;
         }
     };
+    for (slot, &phys) in UNITS.lock().iter_mut().zip(dmar.units()) {
+        *slot = Some(phys);
+    }
     for (first, last) in dmar.reserved() {
         crate::info!("iommu: reserved range {first:#x} to {last:#x} stays blocked");
     }

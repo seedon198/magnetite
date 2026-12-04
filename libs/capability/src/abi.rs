@@ -272,6 +272,13 @@ pub mod label {
     pub const IO_PORT_READ: u32 = 17;
     /// Write a byte (`offset`, `value`) into an IoPort's range.
     pub const IO_PORT_WRITE: u32 = 18;
+    /// Claim a PCI function (`untyped` slot, `function`, `dst`).
+    pub const DEVICE_CLAIM: u32 = 19;
+    /// Make a DeviceFrame for one page of a PciDevice's registers (`bar`,
+    /// `offset`, `dst`).
+    pub const PCI_DEVICE_FRAME: u32 = 20;
+    /// Switch a PciDevice on (`mr0` = 1) or off (0).
+    pub const PCI_DEVICE_SET: u32 = 21;
 }
 
 /// The ABI code of an object kind.
@@ -289,6 +296,8 @@ pub const fn kind_code(kind: ObjectKind) -> u64 {
         ObjectKind::DeviceRegion => 8,
         ObjectKind::DeviceFrame => 9,
         ObjectKind::IoPort => 10,
+        ObjectKind::DeviceControl => 11,
+        ObjectKind::PciDevice => 12,
     }
 }
 
@@ -307,6 +316,8 @@ pub const fn kind_from_code(code: u64) -> Option<ObjectKind> {
         8 => ObjectKind::DeviceRegion,
         9 => ObjectKind::DeviceFrame,
         10 => ObjectKind::IoPort,
+        11 => ObjectKind::DeviceControl,
+        12 => ObjectKind::PciDevice,
         _ => return None,
     })
 }
@@ -458,6 +469,32 @@ pub fn decode_method(info: MessageInfo, mr: [u64; MSG_REGISTERS]) -> Result<Meth
             Method::IoPortWrite {
                 offset: mr[0],
                 value: u8::try_from(mr[1]).map_err(|_| SysError::Unsupported)?,
+            }
+        }
+        label::DEVICE_CLAIM => {
+            need(3)?;
+            Method::DeviceClaim {
+                untyped: slot(mr[0])?,
+                function: mr[1],
+                dst: slot(mr[2])?,
+            }
+        }
+        label::PCI_DEVICE_FRAME => {
+            need(3)?;
+            Method::PciDeviceFrame {
+                bar: mr[0],
+                offset: mr[1],
+                dst: slot(mr[2])?,
+            }
+        }
+        label::PCI_DEVICE_SET => {
+            need(1)?;
+            Method::PciDeviceSet {
+                on: match mr[0] {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(SysError::Unsupported),
+                },
             }
         }
         label::DEVICE_REGION_FRAME => {
@@ -655,17 +692,45 @@ mod tests {
 
     #[test]
     fn kind_codes_round_trip() {
-        for code in 0..11 {
+        for code in 0..13 {
             let kind = kind_from_code(code).unwrap();
             assert_eq!(kind_code(kind), code);
         }
-        assert_eq!(kind_from_code(11), None);
+        assert_eq!(kind_from_code(13), None);
+    }
+
+    #[test]
+    fn decodes_the_device_methods() {
+        assert_eq!(
+            msg(label::DEVICE_CLAIM, 3, [4, 24, 5, 0]),
+            Ok(Method::DeviceClaim {
+                untyped: CapId(4),
+                function: 24,
+                dst: CapId(5),
+            })
+        );
+        assert_eq!(
+            msg(label::PCI_DEVICE_FRAME, 3, [1, 0x1000, 6, 0]),
+            Ok(Method::PciDeviceFrame {
+                bar: 1,
+                offset: 0x1000,
+                dst: CapId(6),
+            })
+        );
+        assert_eq!(
+            msg(label::PCI_DEVICE_SET, 1, [1, 0, 0, 0]),
+            Ok(Method::PciDeviceSet { on: true })
+        );
+        assert_eq!(
+            msg(label::PCI_DEVICE_SET, 1, [2, 0, 0, 0]),
+            Err(SysError::Unsupported)
+        );
     }
 
     #[test]
     fn unknown_label_is_invalid_syscall() {
         assert_eq!(msg(0, 4, [0; 4]), Err(SysError::InvalidSyscall));
-        assert_eq!(msg(19, 4, [0; 4]), Err(SysError::InvalidSyscall));
+        assert_eq!(msg(22, 4, [0; 4]), Err(SysError::InvalidSyscall));
     }
 
     #[test]

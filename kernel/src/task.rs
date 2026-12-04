@@ -165,8 +165,12 @@ pub struct Bootstrap {
 }
 
 /// Slots in a task's keeper CNode: the originals of its CNode, its Untyped,
-/// its own address space, the configuration space and COM2's ports.
-const KEEPER_SLOTS: usize = 5;
+/// its own address space, the configuration space, COM2's ports and the
+/// authority to claim devices.
+const KEEPER_SLOTS: usize = 6;
+
+/// The root task's slot for claiming devices (ADR 0030).
+const ROOT_DEVICE_CONTROL: CapId = CapId(61);
 
 /// The root task's slot for COM2's ports (ADR 0026).
 const ROOT_COM2: CapId = CapId(62);
@@ -281,6 +285,15 @@ pub fn bootstrap(
         mdb::copy(r, at, r.slot(t, ROOT_COM2)?, both)
     })
     .expect("task: root's port slot");
+    // Claiming devices (ADR 0030). Claims are refused unless devices are
+    // confined.
+    let control = ObjectRef::new(ObjectKind::DeviceControl, 0);
+    cspace::with(|r| {
+        let at = SlotRef::new(kept, 5);
+        mdb::insert_root(r, at, Capability::new(control, Rights::ALL))?;
+        mdb::copy(r, at, r.slot(t, ROOT_DEVICE_CONTROL)?, Rights::WRITE)
+    })
+    .expect("task: root's device control slot");
     // The configuration space, if the machine has one (ADR 0025).
     if let Some(region) = crate::pci::region() {
         cspace::with(|r| {

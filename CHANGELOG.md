@@ -21,6 +21,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- **Claiming a PCI device** ([ADR 0030](docs/adr/0030-pci-device-capability.md),
+  first part): a `DeviceControl` capability makes a `PciDevice` for one
+  function, which gives out its register pages and switches it on. Refused
+  unless devices are confined. DMA mappings come next.
 - **Device interrupts are blocked**
   ([ADR 0029](docs/adr/0029-interrupt-remapping.md)): VT-d interrupt remapping
   is on with an empty table, and all invalidation goes through the unit's

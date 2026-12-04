@@ -433,7 +433,7 @@ fn program_budget() -> bool {
 
 /// Build the program in `image` from the program Untyped and start it.
 fn start(image: &[u8], caps: &[(u64, u64, sys::Rights)]) -> bool {
-    let mut slots = Slots::new(H_FREE, sys::COM2);
+    let mut slots = Slots::new(H_FREE, sys::DEVICE_CONTROL);
     let layout = Layout {
         untyped: H_BUDGET,
         cnode: H_CNODE,
@@ -624,6 +624,127 @@ fn port_checks() -> bool {
     let after = read(PORT_COPY, 5);
     ok &= check(
         "read through the revoked copy",
+        after,
+        Err(SysError::InvalidCap),
+    );
+    ok
+}
+
+/// Slots for claiming a device: its memory, the PciDevice, a copy of it, and
+/// a page of its registers.
+const PCI_BUDGET: u64 = 55;
+const PCI: u64 = 56;
+const PCI_COPY: u64 = 57;
+const PCI_REGISTERS: u64 = 58;
+const PCI_CONFIG: u64 = 59;
+const PCI_AT: u64 = FILL_AT + PAGE;
+
+/// The function number of QEMU's `edu` device on bus 0, if it is there.
+fn find_edu() -> Option<u64> {
+    for device in 0..32u64 {
+        let args = [device << 15, PCI_CONFIG];
+        sys::invoke(sys::DEVICES, label::DEVICE_REGION_FRAME, &args).ok()?;
+        let read = u64::from(sys::Rights::READ.bits());
+        let args = [PCI_CONFIG, PCI_AT, read];
+        sys::invoke(sys::SPACE, label::ADDRESS_SPACE_MAP_FRAME, &args).ok()?;
+        let ids = sys::read_device(PCI_AT);
+        sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI_CONFIG]).ok()?;
+        if ids == 0x11e8_1234 {
+            return Some(device * 8);
+        }
+    }
+    None
+}
+
+/// Claiming a device and reaching its registers (ADR 0030), on QEMU's `edu`.
+fn claim_checks() -> bool {
+    let Some(edu) = find_edu() else {
+        say(format_args!("checks: no test device to claim"));
+        return true;
+    };
+    let split = sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &[16 * 1024, PCI_BUDGET]);
+    let mut ok = check("memory for claiming", split, Ok(()));
+    let claim = |function, at| {
+        let args = [PCI_BUDGET, function, at];
+        sys::invoke(sys::DEVICE_CONTROL, label::DEVICE_CLAIM, &args)
+    };
+    match claim(edu, PCI) {
+        // Devices are not confined here; the kernel says so.
+        Err(SysError::Unsupported) => {
+            say(format_args!("checks: the test device was not given out"));
+            return ok;
+        }
+        got => ok &= check("claim the test device", got, Ok(())),
+    }
+    for (function, what) in [
+        (edu, "claim it again"),
+        (0, "claim the host bridge"),
+        (256, "claim a function on bus 1"),
+    ] {
+        ok &= check(what, claim(function, PCI_COPY), Err(SysError::Unsupported));
+    }
+    let frame = |bar, offset, at| sys::invoke(PCI, label::PCI_DEVICE_FRAME, &[bar, offset, at]);
+    for (bar, offset, what) in [
+        (0, 1, "an unaligned register page"),
+        (0, 1 << 20, "a page past the registers"),
+        (1, 0, "a register it does not have"),
+        (6, 0, "a register no function has"),
+    ] {
+        let got = frame(bar, offset, PCI_REGISTERS);
+        ok &= check(what, got, Err(SysError::Unsupported));
+    }
+    ok &= check(
+        "its first register page",
+        frame(0, 0, PCI_REGISTERS),
+        Ok(()),
+    );
+    let rights = |r: sys::Rights| u64::from(r.bits());
+    let both = rights(sys::Rights::READ | sys::Rights::WRITE);
+    let args = [PCI_REGISTERS, PCI_AT, both];
+    let map = sys::invoke(sys::SPACE, label::ADDRESS_SPACE_MAP_FRAME, &args);
+    ok &= check("map the registers", map, Ok(()));
+    let map_only = [PCI, PCI_COPY, rights(sys::Rights::MAP)];
+    let copy = sys::invoke(sys::CNODE, label::CNODE_COPY, &map_only);
+    ok &= check("copy the device without WRITE", copy, Ok(()));
+    let denied = sys::invoke(PCI_COPY, label::PCI_DEVICE_SET, &[1]);
+    ok &= check(
+        "switch it on through the copy",
+        denied,
+        Err(SysError::InsufficientRights),
+    );
+    let on = sys::invoke(PCI, label::PCI_DEVICE_SET, &[1]);
+    ok &= check("switch it on", on, Ok(()));
+    if ok {
+        // Its identification, then a register that returns the complement.
+        let id = sys::read_device(PCI_AT);
+        sys::write_device(PCI_AT + 4, 0x1234_5678);
+        let live = sys::read_device(PCI_AT + 4);
+        let answers = match (id & 0xff, live) {
+            (0xed, 0xedcb_a987) => Ok(()),
+            _ => Err(SysError::InvalidSyscall),
+        };
+        ok &= check("drive its registers", answers, Ok(()));
+    }
+    // Deleting the device while a register page of it lives: the page stays
+    // with its holder, so nobody else gets the device.
+    let gone = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI_COPY]);
+    ok &= check("delete the copy", gone, Ok(()));
+    let gone = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI]);
+    ok &= check("delete the device", gone, Ok(()));
+    ok &= check(
+        "claim it while its registers are held",
+        claim(edu, PCI),
+        Err(SysError::Unsupported),
+    );
+    let gone = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI_REGISTERS]);
+    ok &= check("delete the register page", gone, Ok(()));
+    ok &= check("claim it once they are gone", claim(edu, PCI), Ok(()));
+    ok &= check("its registers again", frame(0, 0, PCI_REGISTERS), Ok(()));
+    let revoked = sys::revoke(sys::CNODE, PCI_BUDGET);
+    ok &= check("revoke the memory it was claimed with", revoked, Ok(()));
+    let after = sys::invoke(PCI_REGISTERS, label::FRAME_UNMAP, &[]);
+    ok &= check(
+        "the register page is gone",
         after,
         Err(SysError::InvalidCap),
     );
@@ -902,6 +1023,7 @@ fn main() -> ! {
     ok &= devmgr_checks();
     ok &= serial_checks();
     ok &= port_checks();
+    ok &= claim_checks();
     ok &= device_checks();
 
     // More arguments than the ABI carries are refused, not truncated (#135).

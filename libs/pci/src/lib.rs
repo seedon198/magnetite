@@ -127,3 +127,123 @@ pub fn scan<C: Config>(config: &mut C, mut found: impl FnMut(Function)) -> Resul
     }
     Ok(count)
 }
+
+/// A base address register of an ordinary function
+/// ([ADR 0030](../../docs/adr/0030-pci-device-capability.md)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bar {
+    /// Registers in memory.
+    Memory {
+        /// Where the firmware put them.
+        base: u64,
+        /// How many bytes, a power of two.
+        size: u64,
+        /// Whether it is a 64-bit register, which uses the next one too.
+        wide: bool,
+    },
+    /// I/O ports, unimplemented, or never given an address.
+    Other,
+}
+
+/// Decode a register from its value and what it reads back after all ones are
+/// written to it; `high` and `high_mask` are the next register's, used by a
+/// 64-bit one.
+#[must_use]
+pub fn bar(low: u32, high: u32, low_mask: u32, high_mask: u32) -> Bar {
+    if low & 1 != 0 {
+        return Bar::Other;
+    }
+    let wide = low & 0b110 == 0b100;
+    let upper = |v: u32| if wide { u64::from(v) << 32 } else { 0 };
+    let base = upper(high) | u64::from(low & !0xf);
+    let mut mask = upper(high_mask) | u64::from(low_mask & !0xf);
+    if !wide && mask != 0 {
+        mask |= 0xffff_ffff_0000_0000;
+    }
+    let size = (!mask).wrapping_add(1);
+    if base == 0 || mask == 0 || !size.is_power_of_two() || !base.is_multiple_of(size) {
+        return Bar::Other;
+    }
+    Bar::Memory { base, size, wide }
+}
+
+/// Bytes of a function's registers that no driver may reach.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    /// Which register.
+    pub bar: u8,
+    /// From its start.
+    pub offset: u64,
+    /// How many bytes.
+    pub len: u64,
+}
+
+/// A capability list that does not end, or an MSI-X entry out of range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadCapabilities;
+
+/// Where the MSI-X table and pending bits are, if the function has them.
+/// `read` gives the 32-bit word at an offset into its configuration space.
+///
+/// # Errors
+/// [`BadCapabilities`].
+pub fn msix(read: impl Fn(u16) -> u32) -> Result<Option<[Span; 2]>, BadCapabilities> {
+    const HAS_LIST: u32 = 1 << 20;
+    const MSI_X: u32 = 0x11;
+    if read(0x04) & HAS_LIST == 0 {
+        return Ok(None);
+    }
+    let mut at = (read(0x34) & 0xfc) as u16;
+    // A list cannot be longer than the space it is in.
+    for _ in 0..48 {
+        if at == 0 {
+            return Ok(None);
+        }
+        let head = read(at);
+        if head & 0xff == MSI_X {
+            if at > 0xf4 {
+                return Err(BadCapabilities);
+            }
+            let entries = u64::from((head >> 16) & 0x7ff) + 1;
+            let span = |word: u32, len: u64| {
+                let bar = (word & 7) as u8;
+                let offset = u64::from(word & !7);
+                (bar < 6)
+                    .then_some(Span { bar, offset, len })
+                    .ok_or(BadCapabilities)
+            };
+            return Ok(Some([
+                span(read(at + 4), entries * 16)?,
+                span(read(at + 8), entries.div_ceil(64) * 8)?,
+            ]));
+        }
+        at = ((head >> 8) & 0xfc) as u16;
+    }
+    Err(BadCapabilities)
+}
+
+/// The physical page `offset` bytes into register `index`, if a driver may
+/// have it: a whole page of memory registers touching nothing `hidden`.
+#[must_use]
+pub fn register_page(
+    bars: &[Bar; 6],
+    hidden: Option<[Span; 2]>,
+    index: u64,
+    offset: u64,
+) -> Option<u64> {
+    const PAGE: u64 = 4096;
+    let index = usize::try_from(index).ok()?;
+    let Bar::Memory { base, size, .. } = *bars.get(index)? else {
+        return None;
+    };
+    if size < PAGE || !offset.is_multiple_of(PAGE) || offset >= size {
+        return None;
+    }
+    let touches = |s: &Span| {
+        usize::from(s.bar) == index && s.offset < offset + PAGE && offset < s.offset + s.len
+    };
+    if hidden.iter().flatten().any(touches) {
+        return None;
+    }
+    base.checked_add(offset)
+}

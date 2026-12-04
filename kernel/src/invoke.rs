@@ -54,6 +54,59 @@ pub fn invoke(
             hal::com2::write(port, value);
             Ok(InvokeOk::Done)
         }
+        Method::DeviceClaim {
+            untyped,
+            function,
+            dst,
+        } => {
+            let from = slot(reg, untyped)?;
+            let ut_cap = reg
+                .entry(from)
+                .ok_or(InvokeError::Cap(CapError::Empty))?
+                .cap;
+            if ut_cap.object.kind != ObjectKind::Untyped {
+                return Err(InvokeError::WrongObject);
+            }
+            if !ut_cap.allows(Rights::RETYPE) {
+                return Err(InvokeError::InsufficientRights);
+            }
+            let dst = slot(reg, dst)?;
+            if reg.get(dst).is_some() {
+                return Err(InvokeError::Cap(CapError::Occupied));
+            }
+            let claim = crate::device::check(reg, function).ok_or(InvokeError::Unsupported)?;
+            let mut ut = hal::object::load_untyped(ut_cap.object, hhdm);
+            let page = hal::paging::PAGE;
+            let base = hal::object::retype(&mut ut, page, page, 1, hhdm)
+                .ok_or(InvokeError::OutOfMemory)?;
+            let obj = ObjectRef::new(ObjectKind::PciDevice, base);
+            // A refusal leaves the Untyped as it was.
+            crate::device::claim(obj, claim).ok_or(InvokeError::Unsupported)?;
+            hal::object::store_untyped(ut_cap.object, hhdm, ut);
+            if let Err(e) = mdb::insert_child(reg, from, dst, Capability::new(obj, Rights::ALL)) {
+                crate::device::release(obj);
+                return Err(InvokeError::Cap(e.into()));
+            }
+            Ok(InvokeOk::Created(obj))
+        }
+        Method::PciDeviceFrame { bar, offset, dst } => {
+            let dst = slot(reg, dst)?;
+            if reg.get(dst).is_some() {
+                return Err(InvokeError::Cap(CapError::Occupied));
+            }
+            let phys =
+                crate::device::page(cap.object, bar, offset).ok_or(InvokeError::Unsupported)?;
+            let obj = ObjectRef::new(ObjectKind::DeviceFrame, phys);
+            // Registers: never executable.
+            let rights = Rights::READ | Rights::WRITE | Rights::MAP;
+            mdb::insert_child(reg, at, dst, Capability::new(obj, rights))
+                .map_err(|e| InvokeError::Cap(e.into()))?;
+            Ok(InvokeOk::Created(obj))
+        }
+        Method::PciDeviceSet { on } => {
+            crate::device::set(cap.object, on).ok_or(InvokeError::Unsupported)?;
+            Ok(InvokeOk::Done)
+        }
         Method::DeviceRegionFrame { offset, dst } => {
             let dst = slot(reg, dst)?;
             if reg.get(dst).is_some() {

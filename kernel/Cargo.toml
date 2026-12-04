@@ -11,6 +11,7 @@ publish = false
 hal = { path = "../hal" }
 acpi = { path = "../libs/acpi" }
 vtd = { path = "../libs/vtd" }
+pci = { path = "../libs/pci" }
 boot-info = { path = "../libs/boot-info" }
 capability = { path = "../libs/capability" }
 sched = { path = "../libs/sched" }

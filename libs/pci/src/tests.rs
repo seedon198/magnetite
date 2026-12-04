@@ -127,3 +127,105 @@ fn a_function_survives_a_reply() {
     assert_eq!(Function::from_words(f.to_words()), Some(f));
     assert_eq!(Function::from_words([0; 4]), None, "no such function");
 }
+
+/// A function's configuration space as an array of words.
+fn config(words: &[(u16, u32)]) -> impl Fn(u16) -> u32 + '_ {
+    move |at| words.iter().find(|(o, _)| *o == at).map_or(0, |(_, v)| *v)
+}
+
+#[test]
+fn reads_memory_bars_from_their_values_and_masks() {
+    // 32-bit, 1 MiB.
+    assert_eq!(
+        bar(0xfea0_0000, 0, 0xfff0_0000, 0),
+        Bar::Memory {
+            base: 0xfea0_0000,
+            size: 0x10_0000,
+            wide: false
+        }
+    );
+    // 64-bit prefetchable, 16 KiB, above 4 GiB.
+    assert_eq!(
+        bar(0x0000_400c, 0x8, 0xffff_c00c, 0xffff_ffff),
+        Bar::Memory {
+            base: 0x8_0000_4000,
+            size: 0x4000,
+            wide: true
+        }
+    );
+    assert_eq!(bar(0xc001, 0, 0xffff_ffe1, 0), Bar::Other);
+    // Not implemented, and never assigned.
+    assert_eq!(bar(0, 0, 0, 0), Bar::Other);
+    assert_eq!(bar(0, 0, 0xffff_f000, 0), Bar::Other);
+}
+
+#[test]
+fn finds_the_msi_x_table_and_pending_bits() {
+    let words = [
+        (0x04, 0x0010_0000),
+        (0x34, 0x40),
+        (0x40, 0x0000_5005),
+        // MSI-X, 65 entries: table in BAR 1 at 0, bits in BAR 1 at 0x800.
+        (0x50, 0x0040_0011),
+        (0x54, 0x0000_0001),
+        (0x58, 0x0000_0801),
+    ];
+    assert_eq!(
+        msix(config(&words)),
+        Ok(Some([
+            Span {
+                bar: 1,
+                offset: 0,
+                len: 65 * 16
+            },
+            Span {
+                bar: 1,
+                offset: 0x800,
+                len: 16
+            },
+        ]))
+    );
+    assert_eq!(msix(config(&[])), Ok(None));
+    // A list that never ends is refused, not followed.
+    let looped = [(0x04, 0x0010_0000), (0x34, 0x40), (0x40, 0x4005)];
+    assert_eq!(msix(config(&looped)), Err(BadCapabilities));
+}
+
+#[test]
+fn gives_out_only_pages_that_are_the_devices_registers() {
+    let mut bars = [Bar::Other; 6];
+    bars[1] = Bar::Memory {
+        base: 0x1000_0000,
+        size: 0x4000,
+        wide: false,
+    };
+    bars[2] = Bar::Memory {
+        base: 0x2000_0000,
+        size: 0x100,
+        wide: false,
+    };
+    let hidden = Some([
+        Span {
+            bar: 1,
+            offset: 0x1000,
+            len: 0x410,
+        },
+        Span {
+            bar: 1,
+            offset: 0x2ff8,
+            len: 16,
+        },
+    ]);
+    let page = |b, o| register_page(&bars, hidden, b, o);
+    assert_eq!(page(1, 0), Some(0x1000_0000));
+    // The table's page, and both pages the pending bits touch.
+    assert_eq!(page(1, 0x1000), None);
+    assert_eq!(page(1, 0x2000), None);
+    assert_eq!(page(1, 0x3000), None);
+    // Unaligned, past the end, smaller than a page, not memory, no such BAR.
+    assert_eq!(page(1, 8), None);
+    assert_eq!(page(1, 0x4000), None);
+    assert_eq!(page(2, 0), None);
+    assert_eq!(page(0, 0), None);
+    assert_eq!(page(6, 0), None);
+}

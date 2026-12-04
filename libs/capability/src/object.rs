@@ -42,6 +42,12 @@ pub enum ObjectKind {
     /// ([ADR 0026](../../docs/adr/0026-io-port-capability.md)). Its "address"
     /// is an [`IoRange`], not memory.
     IoPort,
+    /// The authority to claim PCI functions, made by the kernel
+    /// ([ADR 0030](../../docs/adr/0030-pci-device-capability.md)).
+    DeviceControl,
+    /// One claimed PCI function, named by the page of Untyped memory it was
+    /// made from.
+    PciDevice,
 }
 
 /// The ports an [`IoPort`](ObjectKind::IoPort) object covers, packed into its
@@ -197,7 +203,9 @@ impl ObjectKind {
             | ObjectKind::CNode
             | ObjectKind::DeviceRegion
             | ObjectKind::DeviceFrame
-            | ObjectKind::IoPort => None,
+            | ObjectKind::IoPort
+            | ObjectKind::DeviceControl
+            | ObjectKind::PciDevice => None,
         }
     }
 }
