@@ -68,6 +68,19 @@ pub enum LoadError {
 /// # Errors
 /// The image is refused, or memory ran out; nothing of the task remains.
 pub fn spawn(t: ThreadId, stack_slot: usize, image: &[u8]) -> Result<(), LoadError> {
+    load(t, stack_slot, image)?;
+    admit(t);
+    Ok(())
+}
+
+/// Make the loaded thread `t` runnable. It may run at once.
+fn admit(t: ThreadId) {
+    hal::cpu::without_interrupts(|| SCHED.lock().admit(t));
+}
+
+/// As [`spawn`], but leave the thread unrunnable, for a caller with more to
+/// give it first.
+fn load(t: ThreadId, stack_slot: usize, image: &[u8]) -> Result<(), LoadError> {
     let elf = elf::parse(image, ELF_LIMIT).map_err(LoadError::Elf)?;
     let mut space = hal::cpu::without_interrupts(|| {
         KERNEL_SPACE
@@ -90,7 +103,6 @@ pub fn spawn(t: ThreadId, stack_slot: usize, image: &[u8]) -> Result<(), LoadErr
     thread::set_kernel_stack(t, stack_slot, kstack);
     thread::set_address_space(t, space);
     CONTEXTS[t.0].init(kstack, task_entry);
-    hal::cpu::without_interrupts(|| SCHED.lock().admit(t));
     Ok(())
 }
 
@@ -249,7 +261,7 @@ pub fn bootstrap(
         mdb::mint(r, console, at, Rights::SEND, badge)
     })
     .expect("task: root slots");
-    if let Err(e) = spawn(t, ROOT_STACK_SLOT, image) {
+    if let Err(e) = load(t, ROOT_STACK_SLOT, image) {
         cspace::release(t);
         cspace::remove(kept);
         if let Err(held) = reclaim_memory(boot) {
@@ -260,9 +272,13 @@ pub fn bootstrap(
         }
         return Err(e);
     }
+    // The thread is loaded but not runnable, and this yield proves it: were it
+    // runnable, it would run now, with slots still empty, and fail every boot
+    // rather than only when the timer happens to land here.
+    crate::yield_now();
     // Its own address space, as an AddressSpace capability with an ASID, so
-    // it can map frames it retypes into it (ADR 0023). Root has not run yet:
-    // nothing runs until the boot thread yields.
+    // it can map frames it retypes into it (ADR 0023). Root is not runnable
+    // yet.
     let root = thread::owned_root(t).expect("task: the root task's space");
     let space = ObjectRef::new(ObjectKind::AddressSpace, root);
     crate::vspace::alloc(space).expect("task: an ASID for the root task");
@@ -303,6 +319,8 @@ pub fn bootstrap(
         })
         .expect("task: root's configuration space slot");
     }
+    // Only now, with everything it is to hold, may it run.
+    admit(t);
     Ok(boot)
 }
 
