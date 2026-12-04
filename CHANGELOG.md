@@ -19,8 +19,18 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A first program could run before it had been given all its capabilities,
+  failing about one boot in a hundred.
+
 ### Added
 
+- **A disk driver in user space**
+  ([ADR 0031](docs/adr/0031-virtio-blk-server.md)): a virtio-blk server that
+  the root server hands one device. It reads and writes sectors through a page
+  shared with its client, and the boot tests check the disk image from
+  outside. Programs can now be started with more than 8 capability slots.
 - **DMA mappings** (ADR 0030, second part): a claimed device reaches the
   Frames its driver maps into a 2 MiB window, and no other memory. The boot
   checks have QEMU's `edu` device make real transfers. The first programs now

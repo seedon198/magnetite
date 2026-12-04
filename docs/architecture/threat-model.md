@@ -83,9 +83,13 @@ the firmware's register addresses are trusted.
 After boot, the root server holds the hardware capabilities and the servers
 it started keep their parts of them
 ([ADR 0027](../adr/0027-root-server.md)), so the root server is trusted.
-The one device a task can drive is COM2, through eight I/O ports checked on
-every access; a serial port cannot reach memory
-([ADR 0026](../adr/0026-io-port-capability.md)).
+The serial driver has COM2 alone, through eight I/O ports checked on every
+access; a serial port cannot reach memory
+([ADR 0026](../adr/0026-io-port-capability.md)). The disk driver has one
+virtio disk, and its device reaches the driver's queue page and the page
+shared with its client ([ADR 0031](../adr/0031-virtio-blk-server.md)). It
+refuses a device that would bypass the IOMMU. The client trusts the driver
+with the disk's contents.
 
 On a machine with an Intel IOMMU, the kernel turns it on with nothing mapped,
 so no device can reach memory

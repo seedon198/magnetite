@@ -181,6 +181,7 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── pci/           # PCI enumeration
 │   ├── uart/          # 16550 serial driver logic
 │   ├── vtd/           # Intel VT-d register encodings
+│   ├── virtio/        # virtio disk driver logic
 │   ├── loader/        # which pages a program needs
 │   ├── server/        # server runtime: receive loop, program building
 │   ├── sys/           # user-side system calls

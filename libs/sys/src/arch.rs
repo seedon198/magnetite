@@ -60,6 +60,24 @@ pub fn write_u32(addr: u64, value: u32) {
     unsafe { core::ptr::write_volatile(addr as *mut u32, value) }
 }
 
+/// Read 2 bytes at `addr` in one access, which may fault.
+pub fn read_u16(addr: u64) -> u16 {
+    // SAFETY: as `read_u32`.
+    unsafe { core::ptr::read_volatile(addr as *const u16) }
+}
+
+/// Read the byte at `addr`, which may fault.
+pub fn read_u8(addr: u64) -> u8 {
+    // SAFETY: as `read_u32`.
+    unsafe { core::ptr::read_volatile(addr as *const u8) }
+}
+
+/// Write the 2 bytes at `addr` in one access, which may fault.
+pub fn write_u16(addr: u64, value: u16) {
+    // SAFETY: as `write_u32`.
+    unsafe { core::ptr::write_volatile(addr as *mut u16, value) }
+}
+
 /// Write `bytes` at `addr`, which may fault.
 pub fn write_bytes(addr: u64, bytes: &[u8]) {
     for (i, b) in bytes.iter().enumerate() {

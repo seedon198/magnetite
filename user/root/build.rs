@@ -7,6 +7,7 @@ fn main() {
     for (variable, name) in [
         ("MAGNETITE_DEVMGR", "devmgr.elf"),
         ("MAGNETITE_SERIAL", "serial.elf"),
+        ("MAGNETITE_DISK", "disk.elf"),
     ] {
         println!("cargo:rerun-if-env-changed={variable}");
         let image = match std::env::var_os(variable) {

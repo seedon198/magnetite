@@ -34,6 +34,7 @@ const EMBEDDED_PROGRAMS: &[(&str, &str, &str)] = &[
     ("user-hello", "hello", "MAGNETITE_HELLO"),
     ("user-devmgr", "devmgr", "MAGNETITE_DEVMGR"),
     ("user-serial", "serial", "MAGNETITE_SERIAL"),
+    ("user-disk", "disk", "MAGNETITE_DISK"),
 ];
 
 /// Link flags for user programs: a static, non-PIE executable laid out by

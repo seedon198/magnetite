@@ -223,6 +223,26 @@ pub fn write_device(addr: u64, value: u32) {
     arch::write_u32(addr, value);
 }
 
+/// Read `width` (1, 2 or 4) bytes at `addr` in one access, in a page the
+/// program has mapped, for registers and queues that care how wide it is.
+pub fn read_sized(addr: u64, width: u8) -> u32 {
+    match width {
+        1 => u32::from(arch::read_u8(addr)),
+        2 => u32::from(arch::read_u16(addr)),
+        _ => arch::read_u32(addr),
+    }
+}
+
+/// Write the low `width` (1, 2 or 4) bytes of `value` at `addr` in one
+/// access, in a page the program has mapped writable.
+pub fn write_sized(addr: u64, width: u8, value: u32) {
+    match width {
+        1 => arch::write_bytes(addr, &[value as u8]),
+        2 => arch::write_u16(addr, value as u16),
+        _ => arch::write_u32(addr, value),
+    }
+}
+
 /// Debugging aids for the kernel's confinement tests.
 pub mod debug {
     /// Read the 8 bytes at `addr`. For tests that must fault: any address the

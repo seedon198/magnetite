@@ -39,6 +39,7 @@ accepted** - ADRs record the outcome of that discussion, they don't replace it.
 | [0028](0028-iommu-default-deny.md) | An Intel IOMMU that blocks all DMA by default | Accepted |
 | [0029](0029-interrupt-remapping.md) | Interrupt remapping that blocks every device interrupt | Accepted |
 | [0030](0030-pci-device-capability.md) | A capability for one PCI function | Accepted |
+| [0031](0031-virtio-blk-server.md) | A virtio-blk driver as a server | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, and
 open a PR labelled `adr`.

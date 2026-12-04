@@ -112,8 +112,8 @@ impl Slots {
 /// Where a started program's stack goes, and its size.
 const STACK_TOP: u64 = 0x80_0000;
 const STACK_PAGES: u64 = 2;
-/// Slots in a started program's CNode.
-const CNODE_SLOTS: u64 = 8;
+/// Slots in a started program's CNode, unless it asks for more.
+pub const CNODE_SLOTS: u64 = 8;
 
 /// The slots a program is built in.
 #[derive(Debug, Clone, Copy)]
@@ -126,6 +126,9 @@ pub struct Layout {
     pub space: u64,
     /// Empty, for its Thread.
     pub thread: u64,
+    /// How many slots its CNode has, a power of two ([`CNODE_SLOTS`] will do
+    /// for most).
+    pub slots: u64,
 }
 
 /// Why a program did not start.
@@ -159,11 +162,12 @@ pub fn start<K: Kernel>(
         cnode,
         space,
         thread,
+        slots: cnode_slots,
     } = layout;
     let invoke =
         |k: &mut K, slot, l, args: &[u64]| k.invoke(slot, l, args).map_err(StartError::Kernel);
     for (kind, at, size) in [
-        (ObjectKind::CNode, cnode, Some(CNODE_SLOTS)),
+        (ObjectKind::CNode, cnode, Some(cnode_slots)),
         (ObjectKind::AddressSpace, space, None),
         (ObjectKind::Thread, thread, None),
     ] {
