@@ -4,7 +4,7 @@ version = "0.0.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Magnetite user program: root (#82)."
+description = "Magnetite user program: the root server (ADR 0027)."
 publish = false
 
 [[bin]]
@@ -14,6 +14,6 @@ test = false
 bench = false
 
 [dependencies]
-loader = { path = "../../libs/loader" }
+pci = { path = "../../libs/pci" }
 server = { path = "../../libs/server" }
 sys = { path = "../../libs/sys" }

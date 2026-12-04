@@ -53,6 +53,35 @@ pub struct Function {
     pub subclass: u8,
 }
 
+impl Function {
+    /// The function as a server's reply: found (1), where it is, who made it
+    /// and what it is. Four zero words mean there is no such function.
+    #[must_use]
+    pub fn to_words(self) -> [u64; 4] {
+        let at = u64::from(self.bus) << 8 | u64::from(self.device) << 3 | u64::from(self.function);
+        [
+            1,
+            at,
+            u64::from(self.vendor) | u64::from(self.device_id) << 16,
+            u64::from(self.class) << 8 | u64::from(self.subclass),
+        ]
+    }
+
+    /// The function in a reply [`to_words`](Self::to_words) made.
+    #[must_use]
+    pub fn from_words([found, at, ids, class]: [u64; 4]) -> Option<Self> {
+        (found == 1).then_some(Self {
+            bus: (at >> 8) as u8,
+            device: (at >> 3) as u8 & 0x1f,
+            function: at as u8 & 7,
+            vendor: ids as u16,
+            device_id: (ids >> 16) as u16,
+            class: (class >> 8) as u8,
+            subclass: class as u8,
+        })
+    }
+}
+
 /// The vendor ID an absent function reads as.
 const NO_VENDOR: u16 = 0xffff;
 /// The header-type bit of a device with more than one function.

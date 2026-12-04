@@ -41,6 +41,9 @@ const CONSOLE: ThreadId = ThreadId(12);
 const ROOT: ThreadId = ThreadId(14);
 const ROOT_STACK_SLOT: usize = 7;
 
+/// Yields the kernel gives the root server to report.
+const SERVING_WAIT_YIELDS: u32 = 100_000;
+
 /// Slots in the root task's CNode, and its Untyped memory in frames (64 KiB).
 const ROOT_SLOTS: usize = 64;
 const ROOT_UNTYPED_FRAMES: usize = 64;
@@ -174,9 +177,10 @@ const ROOT_DEVICES: CapId = CapId(63);
 /// The root task's slot for its own address space (ADR 0023).
 const ROOT_SPACE: CapId = CapId(5);
 
-/// Create the root task as thread `t` (ADR 0019 decision 7): a 64-slot CNode
+/// Create a first task (the checks, then the root server; ADR 0027) as thread
+/// `t` (ADR 0019 decision 7): a 64-slot CNode
 /// holding exactly its CNode (slot 1, `READ|WRITE`), 64 KiB of Untyped memory
-/// (slot 2, `RETYPE`) and a send-only console capability with badge 1
+/// (slot 2, `RETYPE`) and a send-only console capability with `badge`
 /// (slot 3), minted from the console endpoint's original at `console`, with
 /// slot 0 empty; then load `image` into it.
 ///
@@ -187,7 +191,12 @@ const ROOT_SPACE: CapId = CapId(5);
 ///
 /// # Errors
 /// Memory ran out or the image was refused; nothing of the task remains.
-pub fn bootstrap_root(t: ThreadId, console: SlotRef, image: &[u8]) -> Result<Bootstrap, LoadError> {
+pub fn bootstrap(
+    t: ThreadId,
+    console: SlotRef,
+    badge: u64,
+    image: &[u8],
+) -> Result<Bootstrap, LoadError> {
     let hhdm = crate::ipc::hhdm();
     assert!(cnode_bytes(ROOT_SLOTS) as u64 <= PAGE);
     let frames = [(); 3].map(|()| hal::frame::alloc_frame());
@@ -233,7 +242,7 @@ pub fn bootstrap_root(t: ThreadId, console: SlotRef, image: &[u8]) -> Result<Boo
         )?;
         mdb::copy(r, ut_at, r.slot(t, CapId(2))?, Rights::RETYPE)?;
         let at = r.slot(t, CapId(3))?;
-        mdb::mint(r, console, at, Rights::SEND, console::ROOT_BADGE)
+        mdb::mint(r, console, at, Rights::SEND, badge)
     })
     .expect("task: root slots");
     if let Err(e) = spawn(t, ROOT_STACK_SLOT, image) {
@@ -374,8 +383,12 @@ pub fn demo(boot_info: &BootInfo) {
         None => crate::warn!("task: no fault module; skipped"),
     }
     let console = console::start(CONSOLE);
+    match boot_info.module("checks").map(boot::module_bytes) {
+        Some(checks) => checks_demo(console, checks),
+        None => crate::warn!("task: no checks module; skipped"),
+    }
     match boot_info.module("root").map(boot::module_bytes) {
-        Some(root) => root_demo(console, root),
+        Some(root) => start_root(console, root),
         None => crate::warn!("task: no root module; skipped"),
     }
 }
@@ -405,7 +418,7 @@ fn fault_demo(fault: &[u8]) {
     crate::info!("task: fault task contained and reclaimed");
 }
 
-/// Where the root task maps a frame in the address space it builds.
+/// Where the checks task maps a frame in the address space it builds.
 const ROOT_MAPPED: u64 = 0x4000_1000;
 /// Where the root task leaves a device page mapped, in its own space.
 const ROOT_DEVICE_AT: u64 = 0x5000_3000;
@@ -456,11 +469,32 @@ extern "C" fn holder() -> ! {
     crate::exit_current()
 }
 
-/// The root task, talking to the console server over IPC.
-fn root_demo(console: SlotRef, root: &[u8]) {
+/// The root server (ADR 0027): given what the checks task was given, with
+/// fresh memory, and left running. Wait until it reports its servers.
+fn start_root(console: SlotRef, image: &[u8]) {
+    // It never exits, so what it was built from is never reclaimed.
+    if let Err(e) = bootstrap(ROOT, console, console::ROOT_BADGE, image) {
+        crate::warn!("task: root module refused ({e:?}); skipped");
+        return;
+    }
+    for _ in 0..SERVING_WAIT_YIELDS {
+        if console::SERVING.load(Ordering::Acquire) || thread::has_exited(ROOT) {
+            break;
+        }
+        crate::yield_now();
+    }
+    assert!(
+        console::SERVING.load(Ordering::Acquire) && !thread::has_exited(ROOT),
+        "task: the root server did not report its servers running"
+    );
+    crate::info!("task: the root server is running");
+}
+
+/// The checks task, talking to the console server over IPC.
+fn checks_demo(console: SlotRef, image: &[u8]) {
     start_holder();
     let before = free_frames();
-    let boot = match bootstrap_root(ROOT, console, root) {
+    let boot = match bootstrap(ROOT, console, console::CHECKS_BADGE, image) {
         Ok(boot) => boot,
         Err(e) => {
             assert_eq!(
@@ -468,14 +502,14 @@ fn root_demo(console: SlotRef, root: &[u8]) {
                 before,
                 "task: a refused root task leaked frames"
             );
-            crate::warn!("task: root module refused ({e:?}); skipped");
+            crate::warn!("task: checks module refused ({e:?}); skipped");
             return;
         }
     };
-    thread::wait_exit(ROOT, "the root task");
+    thread::wait_exit(ROOT, "the checks task");
     assert!(
-        console::ROOT_PASSED.load(Ordering::Acquire),
-        "task: the root task did not report its checks passed"
+        console::CHECKS_PASSED.load(Ordering::Acquire),
+        "task: the checks task did not report its checks passed"
     );
     let hhdm = crate::ipc::hhdm();
     let signalled = cspace::with_space(ROOT, |cs, _| {
@@ -489,16 +523,16 @@ fn root_demo(console: SlotRef, root: &[u8]) {
         Some(true),
         "task: slot 4 does not hold the Notification root signalled"
     );
-    // The address space root built (ADR 0023): the frame copy in slot 16 is
+    // The address space it built (ADR 0023): the frame copy in slot 16 is
     // mapped read-and-execute, the deleted frame and the unmapped one are
-    // gone. Reaping root must then free its ASID.
+    // gone. Reaping it must then free its ASID.
     let (space, copy) = cspace::with(|r| (r.lookup(ROOT, CapId(11)), r.lookup(ROOT, CapId(16))));
     let (space, copy) = (
-        space.expect("task: root's AddressSpace").object,
-        copy.expect("task: root's frame copy").object,
+        space.expect("task: the checks task's AddressSpace").object,
+        copy.expect("task: the checks task's frame copy").object,
     );
     let at = |v| hal::vspace::translate(space, v, hhdm);
-    let mapped = at(ROOT_MAPPED).expect("task: root's frame copy is mapped");
+    let mapped = at(ROOT_MAPPED).expect("task: the checks task's frame copy is mapped");
     assert_eq!(mapped.0, copy.phys, "task: the wrong frame is mapped");
     assert!(
         !mapped.1.contains(Flags::WRITABLE) && !mapped.1.contains(Flags::NO_EXECUTE),
@@ -512,12 +546,13 @@ fn root_demo(console: SlotRef, root: &[u8]) {
         at(ROOT_MAPPED + PAGE).is_none(),
         "task: an unmapped frame stayed mapped"
     );
-    // The device page root left mapped (ADR 0025): read-only, never
+    // The device page it left mapped (ADR 0025): read-only, never
     // executable, uncached, and inside the configuration space.
-    let device = cspace::with(|r| r.lookup(ROOT, CapId(52))).expect("task: root's device frame");
-    let own = cspace::with(|r| r.lookup(ROOT, ROOT_SPACE)).expect("task: root's space");
+    let device =
+        cspace::with(|r| r.lookup(ROOT, CapId(52))).expect("task: the checks task's device frame");
+    let own = cspace::with(|r| r.lookup(ROOT, ROOT_SPACE)).expect("task: the checks task's space");
     let (phys, flags) = hal::vspace::translate(own.object, ROOT_DEVICE_AT, hhdm)
-        .expect("task: root's device page is mapped");
+        .expect("task: the checks task's device page is mapped");
     assert_eq!(phys, device.object.phys, "task: the wrong page is mapped");
     assert!(
         !flags.contains(Flags::WRITABLE)
@@ -528,11 +563,11 @@ fn root_demo(console: SlotRef, root: &[u8]) {
     assert_eq!(
         crate::vspace::live(),
         2,
-        "task: root's address spaces have no ASIDs"
+        "task: the checks task's address spaces have no ASIDs"
     );
-    // Root's threads all went (one destroyed while it waited, one by its own
+    // Its threads all went (one destroyed while it waited, one by its own
     // hand, its stack released once another thread ran, and the child
-    // task's by revoke); the one left is the Thread root retyped afterwards
+    // task's by revoke); the one left is the Thread it retyped afterwards
     // to show the revoked memory is reusable.
     assert_eq!(
         thread::object_threads(),
@@ -540,9 +575,9 @@ fn root_demo(console: SlotRef, root: &[u8]) {
         "task: a destroyed Thread is still bound"
     );
 
-    // The #105 scenario: the root task made an Endpoint (slot 7), and it
+    // The #105 scenario: the checks task made an Endpoint (slot 7), and it
     // and its Notification are granted to a server, each a child of the
-    // root's capability as an IPC transfer makes it. The server then waits
+    // the checks task's capability as an IPC transfer makes it. The server then waits
     // on the endpoint. Reaping the task must take both back, wake the
     // server with `Revoked`, and still free all of the task's memory.
     let ep = cspace::with(|r| {
@@ -552,11 +587,11 @@ fn root_demo(console: SlotRef, root: &[u8]) {
         mdb::copy(r, note, to_note, Rights::SEND)?;
         r.cap(ep).map(|c| c.object)
     })
-    .expect("task: grant the root task's objects to the holder");
+    .expect("task: grant the checks task's objects to the holder");
     assert_eq!(
         ep.kind,
         ObjectKind::Endpoint,
-        "task: slot 7 is not the root task's Endpoint"
+        "task: slot 7 is not the checks task's Endpoint"
     );
     hal::cpu::without_interrupts(|| SCHED.lock().admit(HOLDER));
     while crate::ipc::waiting_on(ep) != Some(HOLDER) {
@@ -585,10 +620,10 @@ fn root_demo(console: SlotRef, root: &[u8]) {
         "task: the holder kept what the reaped task granted it"
     );
     crate::info!(
-        "task: reaping the root task revoked what it granted; the waiting holder woke with Revoked"
+        "task: reaping the checks task revoked what it granted; the waiting holder woke with Revoked"
     );
-    assert_eq!(free_frames(), before, "task: the root task leaked frames");
+    assert_eq!(free_frames(), before, "task: the checks task leaked frames");
     crate::info!(
-        "task: root task confined to its capabilities; console via IPC; all memory reclaimed"
+        "task: boot checks confined to their capabilities; console via IPC; all memory reclaimed"
     );
 }

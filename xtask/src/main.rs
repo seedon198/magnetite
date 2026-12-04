@@ -21,11 +21,15 @@ const KERNEL_TARGET: &str = "x86_64-unknown-none";
 
 /// User programs loaded as Limine boot modules (#82, ADR 0019): (package,
 /// binary). Each lands at `/boot/<binary>` on the ISO.
-const USER_PROGRAMS: &[(&str, &str)] = &[("user-root", "root"), ("user-fault", "fault")];
+const USER_PROGRAMS: &[(&str, &str)] = &[
+    ("user-checks", "checks"),
+    ("user-root", "root"),
+    ("user-fault", "fault"),
+];
 
-/// Programs the root task loads itself (ADR 0024): (package, binary, the
-/// variable `user/root/build.rs` reads its path from). They are built first
-/// and embedded in the root task, not put on the ISO.
+/// Programs user space loads itself (ADR 0024): (package, binary, the variable
+/// the build scripts of `user/checks` and `user/root` read its path from).
+/// They are built first and embedded in those, not put on the ISO.
 const EMBEDDED_PROGRAMS: &[(&str, &str, &str)] = &[
     ("user-hello", "hello", "MAGNETITE_HELLO"),
     ("user-devmgr", "devmgr", "MAGNETITE_DEVMGR"),

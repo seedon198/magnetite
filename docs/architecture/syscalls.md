@@ -152,17 +152,19 @@ the result in the message registers.
 `Revoked` wakes a thread blocked on an endpoint that was destroyed, because
 its last capability was deleted or revoked.
 
-## The root task
+## The first programs
 
-The first user program, `user/root`, is built separately and loaded from a
-Limine boot module. It starts with a 64-slot CNode holding exactly:
+Two programs are built separately and loaded from Limine boot modules
+([ADR 0027](../adr/0027-root-server.md)): `user/checks`, run first and then
+reclaimed, and `user/root`, the root server, which stays. Each starts with a
+64-slot CNode holding exactly:
 
 | Slot | Capability | Rights |
 |---|---|---|
 | 0 | empty, always | |
 | 1 | its own CNode | `READ`, `WRITE` |
 | 2 | 256 KiB of Untyped memory | `RETYPE` |
-| 3 | the console endpoint, badge 1 | `SEND` only |
+| 3 | the console endpoint, badge 1 (checks) or 2 (root) | `SEND` only |
 | 5 | its own address space | `MAP`, `READ` |
 | 62 | COM2's I/O ports | `READ`, `WRITE` |
 | 63 | PCIe configuration space, if the machine has it | `MAP` |
@@ -173,11 +175,14 @@ clamped to 32; the message registers hold the bytes little-endian). The server
 buffers a line per badge, logs it as `console[<badge>]: ...` at each newline,
 and replaces bytes that are not UTF-8 with U+FFFD.
 
-At every boot the root task retypes and signals a Notification, is refused
-slot 0, an empty slot and a slot past its CNode (`InvalidCap`), is refused
-sending a capability through the console (`NoGrant`), sends malformed console
-messages, and exits. A second program, `user/fault`, reads kernel memory and
-is ended by its page fault. The kernel then reclaims every frame both used.
+At every boot the checks task exercises the system calls, including every
+refusal above, and starts and stops each server. It then exits, and the kernel
+reclaims every frame it used. A third program, `user/fault`, reads kernel
+memory and is ended by its page fault.
+
+The root server then starts the device manager and the serial driver, reports
+that they are running, and waits for good. The kernel logs `ready:` only after
+that.
 
 ## Writing a user program
 

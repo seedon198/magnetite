@@ -166,3 +166,61 @@ fn builder_installs_missing_tables_and_retries() {
         ]
     );
 }
+
+const PROGRAM: Layout = Layout {
+    untyped: UT,
+    cnode: 11,
+    space: SPACE,
+    thread: 12,
+};
+
+#[test]
+fn start_gives_the_program_its_capabilities_before_it_runs() {
+    let image = test_image();
+    let (mut k, mut slots) = (Recorder::default(), Slots::new(20, 60));
+    let given = [(7, 1, Rights::SEND)];
+    start(&mut k, &mut slots, PROGRAM, OWN, FILL, &image, &given).unwrap();
+    let at = |want: &Did| k.did.iter().position(|d| d == want).expect("missing");
+    let cnode = vec![kind_code(ObjectKind::CNode), 1, 11, 8];
+    assert_eq!(k.did[0], Did::Invoke(UT, label::UNTYPED_RETYPE, cnode));
+    let send = u64::from(Rights::SEND.bits());
+    let copied = at(&Did::Invoke(11, label::CNODE_COPY, vec![7, 1, send]));
+    let resumed = at(&Did::Invoke(12, label::THREAD_RESUME, vec![]));
+    assert!(copied < resumed);
+    assert_eq!(resumed, k.did.len() - 1);
+}
+
+#[test]
+fn start_runs_nothing_from_a_bad_image() {
+    let (mut k, mut slots) = (Recorder::default(), Slots::new(20, 60));
+    let got = start(&mut k, &mut slots, PROGRAM, OWN, FILL, &[], &[]);
+    assert!(matches!(got, Err(StartError::Load(_))));
+    assert!(!k
+        .did
+        .iter()
+        .any(|d| matches!(d, Did::Invoke(_, label::THREAD_RESUME, _))));
+}
+
+/// The smallest image the loader takes: one page of code at 0x40_0000.
+fn test_image() -> Vec<u8> {
+    let mut b = vec![0u8; 0x2000];
+    b[..7].copy_from_slice(b"\x7fELF\x02\x01\x01");
+    let mut put =
+        |at: usize, v: u64, n: usize| b[at..at + n].copy_from_slice(&v.to_le_bytes()[..n]);
+    // Type, machine, version, entry, program headers.
+    put(16, 2, 2);
+    put(18, 62, 2);
+    put(20, 1, 4);
+    put(24, 0x40_0000, 8);
+    put(32, 64, 8);
+    put(54, 56, 2);
+    put(56, 1, 2);
+    // One loadable, read and execute segment of four bytes.
+    put(64, 1, 4);
+    put(68, 5, 4);
+    put(72, 0x1000, 8);
+    put(80, 0x40_0000, 8);
+    put(96, 4, 8);
+    put(104, 4, 8);
+    b
+}
