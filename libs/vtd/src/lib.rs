@@ -1,0 +1,138 @@
+#![no_std]
+#![forbid(unsafe_code)]
+#![deny(missing_docs)]
+
+//! Intel VT-d register layout and encodings
+//! ([ADR 0028](../../docs/adr/0028-iommu-default-deny.md)), for legacy mode.
+//! The register accesses are in `hal`.
+
+#[cfg(test)]
+mod tests;
+
+/// Capability register.
+pub const CAP: u64 = 0x08;
+/// Extended capability register.
+pub const ECAP: u64 = 0x10;
+/// Global command register (32 bits).
+pub const GCMD: u64 = 0x18;
+/// Global status register (32 bits).
+pub const GSTS: u64 = 0x1c;
+/// Root table address register.
+pub const RTADDR: u64 = 0x20;
+/// Context command register.
+pub const CCMD: u64 = 0x28;
+/// Fault status register (32 bits). Its low bit, overflow, is cleared by
+/// writing it.
+pub const FSTS: u64 = 0x34;
+
+/// Command and status bit: translation enabled.
+pub const TRANSLATION: u32 = 1 << 31;
+/// Command bit: latch the root table pointer. One-shot.
+pub const SET_ROOT_POINTER: u32 = 1 << 30;
+/// Status bit: the root table pointer is latched.
+pub const ROOT_POINTER: u32 = 1 << 30;
+/// Command bit: flush the write buffer. One-shot. As status: still flushing.
+pub const WRITE_BUFFER_FLUSH: u32 = 1 << 27;
+/// Command and status bit: queued invalidation enabled.
+pub const QUEUED_INVALIDATION: u32 = 1 << 26;
+
+/// Status bits that are not state, and must be written to GCMD as zero.
+const ONE_SHOT: u32 = (1 << 30) | (1 << 29) | (1 << 27) | (1 << 24);
+
+/// [`CCMD`] value: invalidate the whole context cache. The bit 63 stays set
+/// until it is done.
+pub const INVALIDATE_CONTEXTS: u64 = (1 << 63) | (1 << 61);
+/// IOTLB register value: invalidate everything, draining reads and writes.
+/// Bit 63 stays set until it is done.
+pub const INVALIDATE_IOTLB: u64 = (1 << 63) | (1 << 60) | (1 << 49) | (1 << 48);
+/// The "still invalidating" bit of both.
+pub const INVALIDATING: u64 = 1 << 63;
+
+/// The value to write to [`GCMD`] so that, from `status`, the bits in `set`
+/// are on and those in `clear` off, and everything else is unchanged.
+#[must_use]
+pub const fn command(status: u32, set: u32, clear: u32) -> u32 {
+    (status & !ONE_SHOT & !clear) | set
+}
+
+/// A unit's capability and extended capability registers.
+#[derive(Debug, Clone, Copy)]
+pub struct Capabilities {
+    cap: u64,
+    ecap: u64,
+}
+
+impl Capabilities {
+    /// From the values of [`CAP`] and [`ECAP`].
+    #[must_use]
+    pub const fn new(cap: u64, ecap: u64) -> Self {
+        Self { cap, ecap }
+    }
+
+    /// Whether software must flush the unit's write buffer.
+    #[must_use]
+    pub const fn needs_write_buffer_flush(&self) -> bool {
+        self.cap & (1 << 4) != 0
+    }
+
+    /// Whether the unit snoops the CPU caches when it reads its tables.
+    #[must_use]
+    pub const fn coherent(&self) -> bool {
+        self.ecap & 1 != 0
+    }
+
+    /// The fault recording registers: (offset of the first, how many).
+    #[must_use]
+    pub const fn fault_records(&self) -> (u64, u64) {
+        (
+            ((self.cap >> 24) & 0x3ff) * 16,
+            ((self.cap >> 40) & 0xff) + 1,
+        )
+    }
+
+    /// The offset of the IOTLB invalidate register.
+    #[must_use]
+    pub const fn iotlb_register(&self) -> u64 {
+        ((self.ecap >> 8) & 0x3ff) * 16 + 8
+    }
+
+    /// How many bytes of registers there are, in whole pages.
+    #[must_use]
+    pub const fn register_bytes(&self) -> u64 {
+        let (first, count) = self.fault_records();
+        let faults = first + count * 16;
+        let iotlb = self.iotlb_register() + 8;
+        let end = if faults > iotlb { faults } else { iotlb };
+        let end = if end > 0x100 { end } else { 0x100 };
+        end.div_ceil(4096) * 4096
+    }
+}
+
+/// A transfer the unit blocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Fault {
+    /// The device: bus in bits 8 to 15, device 3 to 7, function 0 to 2.
+    pub source: u16,
+    /// The page it tried to reach.
+    pub address: u64,
+    /// Whether it tried to write.
+    pub write: bool,
+    /// Why it was blocked.
+    pub reason: u8,
+}
+
+impl Fault {
+    /// From the two halves of a fault recording register, if it holds one.
+    #[must_use]
+    pub const fn decode(low: u64, high: u64) -> Option<Self> {
+        if high & (1 << 63) == 0 {
+            return None;
+        }
+        Some(Self {
+            source: high as u16,
+            address: low & !0xfff,
+            write: high & (1 << 62) == 0,
+            reason: (high >> 32) as u8,
+        })
+    }
+}

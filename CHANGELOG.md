@@ -19,6 +19,14 @@ All notable changes are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **DMA is blocked by default**
+  ([ADR 0028](docs/adr/0028-iommu-default-deny.md)): the kernel finds Intel
+  VT-d through the ACPI DMAR table and turns translation on with nothing
+  mapped, before it reuses any memory. Where QEMU's `edu` device is present,
+  boot checks that its DMA is stopped. A machine without an IOMMU still boots.
+
 ## [0.5.0] - 2026-12-04
 
 M5: user servers. A root server starts a device manager, which lists the PCI

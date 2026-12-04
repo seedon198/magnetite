@@ -17,6 +17,7 @@ mod boot;
 mod console;
 mod cspace;
 mod invoke;
+mod iommu;
 mod ipc;
 mod log;
 mod pci;
@@ -194,6 +195,9 @@ fn kmain(boot_info: &BootInfo) -> ! {
 
     // Where PCIe configuration space is (ADR 0025).
     pci::discover(boot_info);
+
+    // Block all DMA, before any memory is reused (ADR 0028).
+    iommu::init(boot_info);
 
     // Leave the bootloader's stack, which has no guard page, for a kernel stack
     // that does: an overflow during the rest of boot faults and is named

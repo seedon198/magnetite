@@ -18,6 +18,11 @@ pub fn region() -> Option<ObjectRef> {
         .map(|(start, _)| ObjectRef::new(ObjectKind::DeviceRegion, start))
 }
 
+/// Where configuration space is: (start, length), if there is any.
+pub fn bounds() -> Option<(u64, u64)> {
+    hal::cpu::without_interrupts(|| *REGION.lock())
+}
+
 /// The physical page `offset` bytes into region `object`; `None` unless the
 /// offset is page-aligned and inside it.
 pub fn page(object: ObjectRef, offset: u64) -> Option<u64> {
@@ -28,7 +33,7 @@ pub fn page(object: ObjectRef, offset: u64) -> Option<u64> {
 /// Whether `[start, start + len)` touches memory that is RAM the kernel or
 /// the bootloader uses: never firmware tables to read this way, and never
 /// device memory to give out.
-fn touches_ram(boot_info: &BootInfo, start: u64, len: u64) -> bool {
+pub fn touches_ram(boot_info: &BootInfo, start: u64, len: u64) -> bool {
     let end = start.saturating_add(len);
     boot_info.regions().iter().any(|r| {
         matches!(
@@ -41,7 +46,7 @@ fn touches_ram(boot_info: &BootInfo, start: u64, len: u64) -> bool {
 
 /// Fill `buf` from firmware memory at physical `at`, mapping its pages into
 /// the direct map, read-only, if the bootloader did not.
-fn read(boot_info: &BootInfo, at: u64, buf: &mut [u8]) -> bool {
+pub fn read(boot_info: &BootInfo, at: u64, buf: &mut [u8]) -> bool {
     let len = buf.len() as u64;
     if len == 0 || touches_ram(boot_info, at, len) {
         return false;

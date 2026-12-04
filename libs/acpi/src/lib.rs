@@ -2,9 +2,11 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-//! Finds PCIe configuration space (ECAM) from the firmware's ACPI tables
-//! ([ADR 0025](../../docs/adr/0025-pci-configuration-access.md)): RSDP, then
-//! the XSDT or RSDT, then MCFG.
+//! Finds PCIe configuration space (ECAM,
+//! [ADR 0025](../../docs/adr/0025-pci-configuration-access.md)) and the DMA
+//! remapping units ([ADR 0028](../../docs/adr/0028-iommu-default-deny.md))
+//! from the firmware's ACPI tables: RSDP, then the XSDT or RSDT, then MCFG or
+//! DMAR.
 //!
 //! The tables are untrusted input. Physical memory is reached only through the
 //! caller's reader, every length is bounded before use, every table's checksum
@@ -61,6 +63,42 @@ pub enum Error {
     Region,
     /// There is no MCFG, or none of its entries is for segment group 0.
     NoEcam,
+    /// There is no DMAR, or it names no unit for segment group 0.
+    NoDmar,
+    /// More units or reserved ranges than there is room for. A unit left out
+    /// would leave its devices unblocked.
+    TooMany,
+}
+
+/// The most remapping units accepted.
+pub const MAX_UNITS: usize = 8;
+/// The most reserved memory ranges accepted.
+pub const MAX_RESERVED: usize = 16;
+
+/// DMAR's header, address width, flags and reserved bytes.
+const DMAR_STRUCTURES: u32 = 48;
+
+/// The DMA remapping hardware of PCI segment group 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dmar {
+    units: [u64; MAX_UNITS],
+    unit_count: usize,
+    reserved: [(u64, u64); MAX_RESERVED],
+    reserved_count: usize,
+}
+
+impl Dmar {
+    /// Where each remapping unit's registers are.
+    #[must_use]
+    pub fn units(&self) -> &[u64] {
+        &self.units[..self.unit_count]
+    }
+
+    /// Memory the firmware says devices expect to reach: (first, last byte).
+    #[must_use]
+    pub fn reserved(&self) -> &[(u64, u64)] {
+        &self.reserved[..self.reserved_count]
+    }
 }
 
 fn get<const N: usize>(
@@ -120,14 +158,12 @@ fn region(e: [u8; 16]) -> Result<Option<Ecam>, Error> {
     }))
 }
 
-/// Find segment group 0's configuration space, starting at the RSDP at
-/// physical address `rsdp`. `read` fills a buffer from physical memory, or
-/// returns `false` for memory it will not read.
-///
-/// # Errors
-/// The first thing wrong with the tables.
-pub fn find_ecam(rsdp: u64, mut read: impl FnMut(u64, &mut [u8]) -> bool) -> Result<Ecam, Error> {
-    let read = &mut read;
+/// Where the first table called `wanted` is, starting at the RSDP.
+fn find_table(
+    rsdp: u64,
+    wanted: [u8; 4],
+    read: &mut impl FnMut(u64, &mut [u8]) -> bool,
+) -> Result<Option<u64>, Error> {
     let first = get::<20>(read, rsdp)?;
     if first[..8] != *b"RSD PTR " || sum(&first) != 0 {
         return Err(Error::Rsdp);
@@ -156,17 +192,88 @@ pub fn find_ecam(rsdp: u64, mut read: impl FnMut(u64, &mut [u8]) -> bool) -> Res
         } else {
             u64::from(u32::from_le_bytes(get(read, at)?))
         };
-        if get::<4>(read, table)? != *b"MCFG" {
-            continue;
+        if get::<4>(read, table)? == wanted {
+            return Ok(Some(table));
         }
-        let (_, length) = checked(read, table)?;
-        for e in 0..length.saturating_sub(MCFG_ENTRIES) / MCFG_ENTRY {
-            let at = table + u64::from(MCFG_ENTRIES + e * MCFG_ENTRY);
-            if let Some(found) = region(get(read, at)?)? {
-                return Ok(found);
-            }
+    }
+    Ok(None)
+}
+
+/// Find segment group 0's configuration space, starting at the RSDP at
+/// physical address `rsdp`. `read` fills a buffer from physical memory, or
+/// returns `false` for memory it will not read.
+///
+/// # Errors
+/// The first thing wrong with the tables.
+pub fn find_ecam(rsdp: u64, mut read: impl FnMut(u64, &mut [u8]) -> bool) -> Result<Ecam, Error> {
+    let read = &mut read;
+    let table = find_table(rsdp, *b"MCFG", read)?.ok_or(Error::NoEcam)?;
+    let (_, length) = checked(read, table)?;
+    for e in 0..length.saturating_sub(MCFG_ENTRIES) / MCFG_ENTRY {
+        let at = table + u64::from(MCFG_ENTRIES + e * MCFG_ENTRY);
+        if let Some(found) = region(get(read, at)?)? {
+            return Ok(found);
         }
-        break;
     }
     Err(Error::NoEcam)
+}
+
+/// Find segment group 0's remapping units and reserved memory, as
+/// [`find_ecam`] finds configuration space.
+///
+/// # Errors
+/// The first thing wrong with the tables.
+pub fn find_dmar(rsdp: u64, mut read: impl FnMut(u64, &mut [u8]) -> bool) -> Result<Dmar, Error> {
+    let read = &mut read;
+    let table = find_table(rsdp, *b"DMAR", read)?.ok_or(Error::NoDmar)?;
+    let (_, length) = checked(read, table)?;
+    let mut found = Dmar {
+        units: [0; MAX_UNITS],
+        unit_count: 0,
+        reserved: [(0, 0); MAX_RESERVED],
+        reserved_count: 0,
+    };
+    let mut offset = DMAR_STRUCTURES;
+    while offset < length {
+        let at = table + u64::from(offset);
+        let head = get::<4>(read, at)?;
+        let kind = u16::from_le_bytes([head[0], head[1]]);
+        let size = u32::from(u16::from_le_bytes([head[2], head[3]]));
+        if size < 4 || size > length - offset {
+            return Err(Error::Region);
+        }
+        offset += size;
+        // Only units (DRHD) and reserved ranges (RMRR) matter here.
+        let needed = match kind {
+            0 => 16,
+            1 => 24,
+            _ => continue,
+        };
+        if size < needed {
+            return Err(Error::Region);
+        }
+        if u16::from_le_bytes(get(read, at + 6)?) != 0 {
+            continue;
+        }
+        let base = u64::from_le_bytes(get(read, at + 8)?);
+        if kind == 0 {
+            if base == 0 || base % 4096 != 0 || base >= PHYS_END {
+                return Err(Error::Region);
+            }
+            *found
+                .units
+                .get_mut(found.unit_count)
+                .ok_or(Error::TooMany)? = base;
+            found.unit_count += 1;
+        } else {
+            let limit = u64::from_le_bytes(get(read, at + 16)?);
+            let slot = found.reserved.get_mut(found.reserved_count);
+            *slot.ok_or(Error::TooMany)? = (base, limit);
+            found.reserved_count += 1;
+        }
+    }
+    if found.unit_count == 0 {
+        return Err(Error::NoDmar);
+    }
+    Ok(found)
 }

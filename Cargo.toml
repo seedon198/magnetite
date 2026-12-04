@@ -6,8 +6,8 @@
 # `x86_64-unknown-none` explicitly via `cargo xtask build`.
 [workspace]
 resolver = "2"
-members = ["kernel", "hal", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi", "libs/pci", "libs/uart", "libs/sys", "user/checks", "user/root", "user/fault", "user/hello", "user/devmgr", "user/serial", "xtask"]
-default-members = ["xtask", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi", "libs/pci", "libs/uart"]
+members = ["kernel", "hal", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi", "libs/pci", "libs/uart", "libs/vtd", "libs/sys", "user/checks", "user/root", "user/fault", "user/hello", "user/devmgr", "user/serial", "xtask"]
+default-members = ["xtask", "libs/boot-info", "libs/frame-alloc", "libs/page-table", "libs/capability", "libs/sched", "libs/ipc", "libs/elf", "libs/loader", "libs/server", "libs/acpi", "libs/pci", "libs/uart", "libs/vtd"]
 
 [workspace.package]
 edition = "2021"

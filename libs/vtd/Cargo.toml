@@ -1,0 +1,8 @@
+[package]
+name = "vtd"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure Intel VT-d register layout and encodings (no unsafe, host-testable)."
+publish = false

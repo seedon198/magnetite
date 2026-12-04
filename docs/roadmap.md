@@ -15,7 +15,7 @@ the same PR, and a release that closes a milestone marks its status line.
 | M3 Capabilities | done, [v0.3.0](https://github.com/seedon198/magnetite/releases/tag/v0.3.0) |
 | M4 Scheduling & userspace | done, [v0.4.0](https://github.com/seedon198/magnetite/releases/tag/v0.4.0) |
 | M5 User servers | done, [v0.5.0](https://github.com/seedon198/magnetite/releases/tag/v0.5.0) |
-| M6 Devices & network | next |
+| M6 Devices & network | in progress |
 | M7 Security runtime & tools | planned |
 
 Two themes run through every milestone:
@@ -106,8 +106,9 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 
 ## M6: Devices & network
 
-**Status: next.**
+**Status: in progress** (epic #21).
 
+- [x] An Intel IOMMU blocks all DMA by default ([ADR 0028](adr/0028-iommu-default-deny.md))
 - [ ] virtio drivers (net, block) as servers - QEMU bring-up
 - [ ] Real NIC drivers (Intel e1000e / Realtek) for generic laptops
 - [ ] NVMe and xHCI (USB) drivers as servers

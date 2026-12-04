@@ -20,7 +20,11 @@
 # calibration must notice and fall back to cooperative scheduling (#109), so
 # that mode also requires the warning and a cooperative `ready:` line.
 #
-# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit>
+# Every mode but one boots with an Intel IOMMU and QEMU's `edu` device, and
+# requires the kernel to block a DMA `edu` attempts (ADR 0028).
+# `uefi-noiommu` boots a machine without one.
+#
+# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -58,11 +62,22 @@ fi
 
 qemu_args=(-M "$MACHINE" -cpu qemu64,+smep,+smap -m 256M -cdrom "$ISO" -serial "file:$LOG" -serial "file:$COM2" -display none -no-reboot)
 
+if [[ "$MODE" == uefi-noiommu ]]; then
+    MARKERS+=('^\[INFO\] iommu: none; no DMA capability will be given out')
+else
+    # The IOMMU must come before the devices it translates.
+    qemu_args+=(-device intel-iommu,intremap=off -device edu)
+    MARKERS+=(
+        '^\[INFO\] iommu: translation on, all DMA blocked'
+        '^\[INFO\] iommu: blocked a test DMA'
+    )
+fi
+
 case "$MODE" in
     bios)
         qemu_args+=(-boot d)
         ;;
-    uefi | uefi-nopit)
+    uefi | uefi-nopit | uefi-noiommu)
         ovmf=""
         for cand in \
             /usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -85,7 +100,7 @@ case "$MODE" in
         qemu_args+=(-drive "if=pflash,unit=0,format=raw,file=${ovmf},readonly=on")
         ;;
     *)
-        echo "usage: boot-test.sh <bios|uefi|uefi-nopit>" >&2
+        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu>" >&2
         exit 2
         ;;
 esac
