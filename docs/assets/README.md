@@ -3,7 +3,8 @@
 | File | What | Source |
 |---|---|---|
 | `brand/logo-{light,dark}.svg` | The Magnetite mark: an Fe₃O₄ element tile | `scripts/brand/build_brand.py` |
-| `brand/banner-{light,dark}.svg` | README header: the tile with the name beneath | `scripts/brand/build_brand.py` |
+| `brand/banner-{light,dark}.svg` | Document header: the tile with the name beneath | `scripts/brand/build_brand.py` |
+| `brand/glitch-logo.gif` | The README header: the logo arriving through television static; plays once | made by hand |
 | `brand/icon.svg` | Small "Fe" mark for favicons and avatars | `scripts/brand/build_brand.py` |
 | `brand/social-preview.{svg,png}` | 1280×640 GitHub social preview | `scripts/brand/build_brand.py` |
 | `boot.gif` | A real UEFI boot, recorded from the serial console, with repetitive lines left out | `scripts/brand/boot_gif.sh` |

@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/banner-dark.svg">
-  <img src="docs/assets/brand/banner-light.svg" alt="Magnetite" width="420">
-</picture>
+<img src="docs/assets/brand/glitch-logo.gif" alt="Magnetite: a television test card breaks into static and resolves into the Fe3O4 logo" width="480">
 
 **A hardened, capability-based x86-64 microkernel, written from scratch in Rust.**
 
