@@ -21,6 +21,8 @@ All notable changes are documented here. The format follows
 
 ### Changed
 
+- CI checks the debug and release kernel images for the compiler's inline
+  stack probes and rejects fixed stack allocations that skip a guard page.
 - Magnetite now uses the HexGuard Security mark style, colours and type in
   its documentation, diagrams, social preview and boot banner. The new
   [asset guide](docs/assets/README.md) explains how to rebuild them.

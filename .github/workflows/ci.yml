@@ -148,6 +148,10 @@ jobs:
         env:
           KERNEL_PROFILE: ${{ endsWith(matrix.mode, '-release') && 'release' || 'dev' }}
         run: cargo xtask iso
+      # Check each profile once, on the ELF packaged in the ISO (#210).
+      - name: Check kernel stack probes
+        if: matrix.mode == 'uefi' || matrix.mode == 'uefi-release'
+        run: python3 scripts/check-stack-probes.py build/iso_root/boot/kernel
       - name: Boot test
         if: matrix.mode != 'xtask'
         env:
