@@ -45,6 +45,9 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- [Timed IPC calls](docs/adr/0036-bounded-ipc-calls.md) share one tick
+  budget between delivery and reply. Root uses them for its service
+  calls when the periodic timer is available (#206).
 - A QEMU [interrupt test](docs/adr/0035-device-interrupts.md) routes a
   single message-signalled interrupt to a private Notification, revokes
   it and verifies that the next interrupt is blocked (#211).

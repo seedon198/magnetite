@@ -37,8 +37,12 @@ The kernel runs the [boot checks](../../user/checks/src/main.rs), reclaims
 their resources and starts the [root server](../../user/root/src/main.rs).
 The root server starts the device manager and the drivers for available
 devices. It reports `root: servers running` to the console, then waits.
-A server that faults stays down. A client waiting for an IPC reply has no
-timeout. See [ADR 0027](../adr/0027-root-server.md) for the startup sequence.
+A server that faults stays down. During [startup](../adr/0027-root-server.md)
+root gives each call to the device manager, drivers and packet server a
+[200-tick budget](../adr/0036-bounded-ipc-calls.md), about two seconds at
+100 Hz. A timeout ends startup. On machines without the periodic timer
+these calls use the original blocking operation. Waiting on a server's
+startup Notification is separate from an endpoint call.
 
 ## How a disk read works
 

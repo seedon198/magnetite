@@ -81,7 +81,9 @@ without a disk.
   client's own data is at risk.
 - A second client, or concurrent requests, needs option B or one page per
   client. **Revisit** with the first filesystem.
-- A driver that hangs hangs its client: calls have no timeout.
+- [ADR 0036](0036-bounded-ipc-calls.md) bounds root's wait when the
+  timer runs. Root abandons a timed-out request without retrying a write.
+  Without a periodic timer, a hung driver can still block its client.
 - The root server holds a lot of capability slots; its CNode of 64 may need to
   grow.
 - QEMU only.

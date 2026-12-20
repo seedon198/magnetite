@@ -70,6 +70,28 @@ pub fn call(
     .map(|r| r.expect("ipc: a completed call carries the reply"))
 }
 
+/// A register-only call with a single budget for delivery and reply.
+pub fn call_timeout(ep: CapId, msg: Message, ticks: u64) -> Result<Received, IpcError> {
+    invoke(Some(ep), |ipc, caps, q, me, rights, badge| {
+        ipc.call_timeout(caps, q, me, rights, badge, msg, ticks)
+    })
+    .map(|r| r.expect("ipc: a completed call carries the reply"))
+}
+
+/// Expire bounded calls from the timer interrupt with interrupts off.
+/// Only senders still queued may touch the recorded endpoint. After delivery
+/// the endpoint may already have been destroyed and its memory reused.
+pub fn tick() {
+    let mut ipc = IPC.lock();
+    let outcome = ipc.tick(|t, edit| {
+        let ep = BLOCKED_ON.lock()[t.0].expect("ipc: queued caller has an endpoint");
+        on_endpoint(ep, edit);
+    });
+    if outcome.woken().next().is_some() {
+        wake(&outcome);
+    }
+}
+
 /// Block until a message arrives through the endpoint capability in slot `ep`.
 /// An incoming capability lands in `recv_slot`, which must be empty.
 pub fn recv(ep: CapId, recv_slot: Option<CapId>) -> Result<Received, IpcError> {
@@ -98,11 +120,11 @@ pub fn reply(msg: Message, cap: Option<CapId>) -> Result<(), IpcError> {
     invoke(None, |ipc, caps, _, me, _, _| ipc.reply(caps, me, msg, cap)).map(|_| ())
 }
 
-/// Clear exiting thread `t`'s IPC state; returns the threads to make ready (a
-/// caller that was waiting on `t` for a reply, now failed with `PeerExited`).
-/// Call with interrupts off.
-pub fn exit_thread(t: ThreadId) -> Outcome {
-    IPC.lock().exit(t)
+/// Clear exiting thread `t`'s IPC state and wake any caller waiting for
+/// its reply with `PeerExited`. Call with interrupts off.
+pub fn exit_thread(t: ThreadId) {
+    let outcome = IPC.lock().exit(t);
+    wake(&outcome);
 }
 
 /// Run `f` on the IPC state and the CNode registry, with interrupts off and
@@ -146,7 +168,7 @@ pub fn signal(ipc: &mut Ipc, n: ObjectRef, bits: u64) {
 }
 
 /// Run `f` on endpoint `ep`'s queue, loaded and stored back through the HHDM.
-fn on_endpoint(ep: ObjectRef, f: impl FnOnce(&mut EndpointQueue) -> Outcome) -> Outcome {
+fn on_endpoint<R>(ep: ObjectRef, f: impl FnOnce(&mut EndpointQueue) -> R) -> R {
     let hhdm = hhdm();
     let mut state = hal::object::load_endpoint(ep, hhdm);
     let mut queue = EndpointQueue::load(&state);
@@ -177,9 +199,9 @@ fn wake(outcome: &Outcome) {
     }
 }
 
-/// The endpoint or Notification each thread is queued on, while it is. A
-/// leaf lock. Cleared when the thread is woken, so it never names an object
-/// that was destroyed.
+/// The object each blocked thread originally waited on. A leaf lock.
+/// Cleared on wake. Only use the object while the thread is still queued,
+/// since taking a call does not wake the caller or keep the endpoint alive.
 static BLOCKED_ON: SpinLock<[Option<ObjectRef>; ::ipc::MAX_THREADS]> =
     SpinLock::new([None; ::ipc::MAX_THREADS]);
 

@@ -51,7 +51,8 @@ pub struct Received {
 }
 
 /// One raw system call. `send_slot` is the capability to send when
-/// `info.caps()` is 1; `recv_slot` receives one ([`NO_SLOT`] for none).
+/// `info.caps()` is 1. For [`call_timeout`], it holds the tick budget instead.
+/// `recv_slot` receives a capability ([`NO_SLOT`] for none).
 pub fn syscall(
     number: u64,
     cap: u64,
@@ -105,6 +106,22 @@ pub fn call(
     recv_slot: u64,
 ) -> Result<Received, SysError> {
     syscall(number::CALL, cap, info, mr, recv_slot, NULL)
+}
+
+/// Call an endpoint without sending or receiving capabilities. The budget
+/// covers both waiting for a receiver and waiting for the reply. Zero ticks
+/// returns [`SysError::TimedOut`] without sending. A positive budget without
+/// a periodic timer returns [`SysError::Unsupported`] before delivery.
+///
+/// A timeout makes the caller runnable on the last tick. The server may
+/// already have acted on the request. Do not blindly retry a write.
+pub fn call_timeout(
+    ep: u64,
+    info: MessageInfo,
+    mr: [u64; MSG_REGISTERS],
+    ticks: u64,
+) -> Result<Received, SysError> {
+    syscall(number::CALL_TIMEOUT, ep, info, mr, NO_SLOT, ticks)
 }
 
 /// Answer the caller in this thread's reply slot.

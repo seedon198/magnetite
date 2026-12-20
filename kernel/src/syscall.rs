@@ -44,7 +44,7 @@ fn dispatch(t: ThreadId, args: &mut SyscallArgs) -> Result<(), SysError> {
         }
         sys::EXIT => crate::exit_current(),
         sys::REPLY => ipc::reply(msg, send_slot(args, msg)?).map_err(ipc_error),
-        sys::SEND | sys::RECV | sys::CALL | sys::REPLY_RECV => {
+        sys::SEND | sys::RECV | sys::CALL | sys::CALL_TIMEOUT | sys::REPLY_RECV => {
             let slot = abi::slot(args.cap)?;
             let kind = crate::cspace::with_space(t, |cs, _| cs.get(slot).map(|c| c.object.kind))
                 .and_then(Result::ok)
@@ -79,6 +79,18 @@ fn dispatch(t: ThreadId, args: &mut SyscallArgs) -> Result<(), SysError> {
                 }
                 sys::RECV => ipc::recv(slot, recv_slot(args)?),
                 sys::CALL => ipc::call(slot, msg, send_slot(args, msg)?, recv_slot(args)?),
+                sys::CALL_TIMEOUT => {
+                    if args.recv_slot != NO_SLOT {
+                        return Err(SysError::InvalidSyscall);
+                    }
+                    let ticks = args.send_slot;
+                    if ticks != 0
+                        && !crate::TIMER_RUNNING.load(core::sync::atomic::Ordering::Relaxed)
+                    {
+                        return Err(SysError::Unsupported);
+                    }
+                    ipc::call_timeout(slot, msg, ticks)
+                }
                 _ => ipc::reply_recv(slot, msg, send_slot(args, msg)?, recv_slot(args)?),
             }
             .map_err(ipc_error)?;

@@ -72,7 +72,8 @@ pub struct SyscallArgs {
     pub mr: [u64; 4],
     /// Receive slot (`r12`); `u64::MAX` for none. Returned unchanged.
     pub recv_slot: u64,
-    /// Slot of the capability to send (`r13`). Returned unchanged.
+    /// Capability slot to send, or the tick budget for `CallTimeout` (`r13`).
+    /// Returned unchanged.
     pub send_slot: u64,
 }
 
@@ -231,8 +232,9 @@ extern "C" {
 // and push it there (so a thread that blocks in a syscall keeps its own), build a
 // `SyscallArgs` on it, call the dispatcher, then restore and `sysretq`. IF is clear
 // throughout (FMASK). ABI: rax=number, rdi=cap, rsi=msg_info, rdx/r8/r9/r10 =
-// mr0..3, r12 = receive slot, r13 = slot to send; rax = status out, and rdi,
-// rsi, rdx, r8 to r10 are reloaded from SyscallArgs (the handler's outputs).
+// mr0..3, r12 = receive slot, r13 = slot to send or CallTimeout budget.
+// On return rax = status, and rdi, rsi, rdx, r8 to r10 are reloaded from
+// SyscallArgs (the handler's outputs).
 // The user's rbp is saved and rbp zeroed before the call, so the kernel's frame
 // chain ends here and never follows a user-chosen pointer (#111). Fourteen
 // words are pushed (one is padding), keeping rsp 16-byte aligned for the call.
@@ -256,7 +258,7 @@ global_asm!(
     "    push 0",                                  // padding, for alignment
     "    push rcx",                                // user RIP
     "    push r11",                                // user RFLAGS
-    "    push r13",                                // send slot
+    "    push r13",                                // send slot or tick budget
     "    push r12",                                // receive slot
     "    push r10",                                // mr3
     "    push r9",                                 // mr2

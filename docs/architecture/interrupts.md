@@ -88,6 +88,11 @@ Every timer interrupt runs the kernel's `timer_interrupt`:
   <img src="../assets/timer-preemption.svg" alt="Timer preemption: the LAPIC timer IRQ builds a TrapFrame, timer_interrupt counts the tick, sends EOI, picks the next thread and switches (from kernel or user mode alike); a later tick switches back and iretq resumes the thread" width="820">
 </p>
 
+After sending EOI and before picking the next thread, the handler charges
+one tick to each [bounded IPC call](ipc.md#bounded-calls). It takes
+`IPC` before `SCHED` to wake expired callers, then drops both locks
+before scheduling.
+
 Because the interrupted thread's full register state is already in its
 `TrapFrame`, the ordinary callee-saved [context switch](../adr/0017-threads-and-scheduling.md)
 is enough to preempt it: no separate "interrupt context" save path exists.

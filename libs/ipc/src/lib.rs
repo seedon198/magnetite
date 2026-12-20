@@ -4,7 +4,8 @@
 
 //! Synchronous IPC over Endpoints, and waiting on Notifications, as pure
 //! logic ([ADR 0018](../../docs/adr/0018-synchronous-ipc.md),
-//! [ADR 0022](../../docs/adr/0022-notification-wait.md)).
+//! [ADR 0022](../../docs/adr/0022-notification-wait.md),
+//! [ADR 0036](../../docs/adr/0036-bounded-ipc-calls.md)).
 
 mod engine;
 mod interrupt;
@@ -46,7 +47,7 @@ pub enum IpcError {
     MissingRight,
     /// A capability was sent through an endpoint capability without `GRANT`.
     NoGrant,
-    /// The message claims more than one capability.
+    /// The message claims more capabilities than this operation accepts.
     TooManyCaps,
     /// The slot naming the capability to send is empty.
     SourceEmpty,
@@ -65,6 +66,8 @@ pub enum IpcError {
     /// The endpoint this thread was queued on was destroyed: its last
     /// capability was deleted or revoked (ADR 0020).
     Revoked,
+    /// The call expired while waiting for a receiver or its reply.
+    TimedOut,
 }
 
 impl From<IpcError> for capability::SysError {
@@ -82,6 +85,7 @@ impl From<IpcError> for capability::SysError {
             IpcError::PeerExited => S::PeerExited,
             IpcError::InvalidCap => S::InvalidCap,
             IpcError::Revoked => S::Revoked,
+            IpcError::TimedOut => S::TimedOut,
         }
     }
 }
@@ -219,6 +223,7 @@ mod tests {
             (IpcError::PeerExited, SysError::PeerExited),
             (IpcError::InvalidCap, SysError::InvalidCap),
             (IpcError::Revoked, SysError::Revoked),
+            (IpcError::TimedOut, SysError::TimedOut),
         ];
         for (ipc, sys) in pairs {
             assert_eq!(SysError::from(ipc), sys);
@@ -435,6 +440,162 @@ mod tests {
             Some(Err(IpcError::NoReplySlot)),
             "the reply slot is one-shot"
         );
+    }
+
+    fn timed(ipc: &mut Ipc, ep: &mut EndpointQueue, t: ThreadId, ticks: u64) {
+        let o = ipc.call_timeout(
+            &mut NoCaps,
+            ep,
+            t,
+            Rights::SEND,
+            7,
+            msg(42, 0, [0; 4]),
+            ticks,
+        );
+        assert_eq!(o.caller, Effect::Block);
+    }
+
+    fn tick_without_queue(ipc: &mut Ipc) -> Outcome {
+        ipc.tick(|_, _| panic!("an accepted call must not touch its old endpoint"))
+    }
+
+    #[test]
+    fn timeout_unlinks_queued_callers_and_preserves_fifo() {
+        let (mut ipc, mut ep) = (Ipc::new(), EndpointQueue::new());
+        let one = msg(1, 0, [0; 4]);
+        timed(&mut ipc, &mut ep, T1, 1);
+        ipc.send(&mut NoCaps, &mut ep, T2, Rights::SEND, 2, one, None);
+        timed(&mut ipc, &mut ep, T3, 1);
+        ipc.send(&mut NoCaps, &mut ep, T4, Rights::SEND, 4, one, None);
+        timed(&mut ipc, &mut ep, ThreadId(5), 1);
+        let o = ipc.tick(|_, edit| edit(&mut ep));
+        assert_eq!(woken(&o), [Some(T1), Some(T3), Some(ThreadId(5)), None]);
+        for t in o.woken() {
+            assert!(!ipc.queued(t));
+            assert_eq!(ipc.take_result(t), Some(Err(IpcError::TimedOut)));
+        }
+        assert_eq!((ep.head, ep.tail), (Some(T2), Some(T4)));
+        for t in [T2, T4] {
+            let o = ipc.recv(&mut NoCaps, &mut ep, T1, Rights::RECV, None);
+            assert_eq!(woken(&o), [Some(t), None, None, None]);
+            assert_eq!(
+                ipc.take_result(T1).unwrap().unwrap().unwrap().badge,
+                t.0 as u64
+            );
+        }
+        assert_eq!(ep, EndpointQueue::new());
+        assert_eq!(woken(&tick_without_queue(&mut ipc)), [None; 4]);
+    }
+
+    #[test]
+    fn one_budget_spans_delivery_and_reply_and_late_reply_cannot_reach_a_retry() {
+        let (mut ipc, mut ep) = (Ipc::new(), EndpointQueue::new());
+        timed(&mut ipc, &mut ep, T1, 2);
+        assert_eq!(woken(&tick_without_queue(&mut ipc)), [None; 4]);
+        ipc.recv(&mut NoCaps, &mut ep, T2, Rights::RECV, None);
+        ipc.destroy_endpoint(&mut ep);
+        let o = tick_without_queue(&mut ipc);
+        assert_eq!(woken(&o), [Some(T1), None, None, None]);
+        assert_eq!(ipc.take_result(T1), Some(Err(IpcError::TimedOut)));
+        // The server can still see the request even if it has not run yet.
+        assert_eq!(ipc.take_result(T2).unwrap().unwrap().unwrap().badge, 7);
+
+        let mut next = EndpointQueue::new();
+        timed(&mut ipc, &mut next, T1, 1);
+        let old = msg(3, 0, [0; 4]);
+        ipc.reply(&mut NoCaps, T2, old, None);
+        assert_eq!(ipc.take_result(T2), Some(Err(IpcError::NoReplySlot)));
+        let o = ipc.reply_recv(&mut NoCaps, &mut next, T2, Rights::RECV, old, None, None);
+        assert_eq!(woken(&o), [None; 4]);
+        assert_eq!(
+            ipc.take_result(T2).unwrap().unwrap().unwrap().info.label(),
+            42
+        );
+        assert_eq!(ipc.take_result(T1), None);
+        ipc.reply(&mut NoCaps, T2, msg(9, 0, [0; 4]), None);
+        assert_eq!(woken(&tick_without_queue(&mut ipc)), [None; 4]);
+        assert_eq!(
+            ipc.take_result(T1).unwrap().unwrap().unwrap().info.label(),
+            9
+        );
+    }
+
+    #[test]
+    fn nested_timeout_preserves_the_servers_own_reply_slot() {
+        let (mut ipc, mut ep) = (Ipc::new(), EndpointQueue::new());
+        ipc.recv(&mut NoCaps, &mut ep, T2, Rights::RECV, None);
+        timed(&mut ipc, &mut ep, T1, 2);
+        ipc.take_result(T2);
+        ipc.recv(&mut NoCaps, &mut ep, T3, Rights::RECV, None);
+        timed(&mut ipc, &mut ep, T2, 1);
+        ipc.take_result(T3);
+        assert_eq!(
+            woken(&tick_without_queue(&mut ipc)),
+            [Some(T2), None, None, None]
+        );
+        assert_eq!(ipc.take_result(T2), Some(Err(IpcError::TimedOut)));
+        let reply = msg(1, 0, [0; 4]);
+        ipc.reply(&mut NoCaps, T3, reply, None);
+        assert_eq!(ipc.take_result(T3), Some(Err(IpcError::NoReplySlot)));
+        let o = ipc.reply(&mut NoCaps, T2, reply, None);
+        assert_eq!(woken(&o), [Some(T1), None, None, None]);
+        assert_eq!(woken(&tick_without_queue(&mut ipc)), [None; 4]);
+    }
+
+    #[test]
+    fn exit_revocation_and_stop_cancel_the_timer_before_thread_reuse() {
+        let (mut ipc, mut ep) = (Ipc::new(), EndpointQueue::new());
+        timed(&mut ipc, &mut ep, T1, 1);
+        ipc.destroy_endpoint(&mut ep);
+        assert_eq!(woken(&tick_without_queue(&mut ipc)), [None; 4]);
+        assert_eq!(ipc.take_result(T1), Some(Err(IpcError::Revoked)));
+
+        ipc.recv(&mut NoCaps, &mut ep, T2, Rights::RECV, None);
+        timed(&mut ipc, &mut ep, T1, 1);
+        ipc.take_result(T2);
+        ipc.exit(T2);
+        assert_eq!(woken(&tick_without_queue(&mut ipc)), [None; 4]);
+        assert_eq!(ipc.take_result(T1), Some(Err(IpcError::PeerExited)));
+
+        timed(&mut ipc, &mut ep, T1, 1);
+        ipc.stop(T1, Some(&mut ep));
+        assert_eq!(ep, EndpointQueue::new());
+        ipc.recv(&mut NoCaps, &mut ep, T2, Rights::RECV, None);
+        timed(&mut ipc, &mut ep, T1, 1);
+        ipc.take_result(T2);
+        ipc.stop(T1, None);
+        timed(&mut ipc, &mut ep, T1, u64::MAX);
+        assert_eq!(woken(&tick_without_queue(&mut ipc)), [None; 4]);
+        ipc.reply(&mut NoCaps, T2, msg(9, 0, [0; 4]), None);
+        assert_eq!(ipc.take_result(T2), Some(Err(IpcError::NoReplySlot)));
+        assert!(ipc.queued(T1));
+    }
+
+    #[test]
+    fn bounded_calls_reject_zero_budget_and_capabilities_without_delivery() {
+        let (mut ipc, mut ep, mut c) = (Ipc::new(), EndpointQueue::new(), TestCaps::new());
+        ipc.recv(&mut c, &mut ep, T2, Rights::RECV, Some(CapId(1)));
+        let request = msg(1, 0, [0; 4]);
+        for (rights, message, ticks, error) in [
+            (Rights::NONE, request, 1, IpcError::MissingRight),
+            (SG, request, 0, IpcError::TimedOut),
+            (SG, with_cap(1), 1, IpcError::TooManyCaps),
+        ] {
+            let o = ipc.call_timeout(&mut c, &mut ep, T1, rights, 0, message, ticks);
+            assert_eq!(o.caller, Effect::Done);
+            assert_eq!(woken(&o), [None; 4]);
+            assert_eq!(ipc.take_result(T1), Some(Err(error)));
+            assert!(ipc.queued(T2));
+        }
+        ipc.call_timeout(&mut c, &mut ep, T1, SG, 0, request, 1);
+        ipc.take_result(T2);
+        assert_eq!(c.at(T2, 1), None);
+        c.put(T2, 2, frame());
+        ipc.reply(&mut c, T2, with_cap(9), Some(CapId(2)));
+        assert_eq!(ipc.take_result(T2), Some(Err(IpcError::NoReceiveSlot)));
+        assert_eq!(c.at(T2, 2), Some(frame()));
+        tick_without_queue(&mut ipc);
+        assert_eq!(ipc.take_result(T1), Some(Err(IpcError::TimedOut)));
     }
 
     #[test]

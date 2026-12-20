@@ -84,7 +84,7 @@ const TABLES: u64 = 25;
 const CHILD_STACK: u64 = 0x5000_0000;
 
 /// What the child does when it starts: 0 signal and exit, 1 wait for good,
-/// 2 signal and delete its own Thread.
+/// 2 signal and delete its own Thread, 3 answer a call after it expires.
 static MODE: AtomicU64 = AtomicU64::new(0);
 
 fn signal(n: u64, bits: u64) -> Result<[u64; 4], SysError> {
@@ -103,11 +103,88 @@ extern "C" fn child() -> ! {
             let _ = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[RUN]);
             let _ = signal(TOLD, 0x200);
         }
+        3 => {
+            // The readiness reply and the next receive are atomic. Once the
+            // parent sees the reply it cannot time out in the sender queue.
+            let request = sys::recv(ENDPOINT, sys::NO_SLOT)
+                .and_then(|hello| sys::reply_recv(ENDPOINT, hello.info, [0; 4], sys::NO_SLOT));
+            // The caller signals only after its deadline has passed.
+            let _ = sys::wait(WAITS);
+            let late = sys::reply(MessageInfo::new(0, 0, 0), [0; 4]);
+            let ok =
+                request.is_ok_and(|r| r.info.label() == 36) && late == Err(SysError::NoReplySlot);
+            let _ = signal(TOLD, if ok { 4 } else { 0x400 });
+        }
         _ => {
             let _ = signal(TOLD, 1);
         }
     }
     sys::exit()
+}
+
+/// The endpoint has no receiver. A timed call must leave its queue empty,
+/// or refuse to wait on a machine without a timer (ADR 0036).
+fn timeout_checks() -> bool {
+    let info = MessageInfo::new(0, 0, 0);
+    let mut ok = check(
+        "bounded call with zero ticks",
+        sys::call_timeout(ENDPOINT, info, [0; 4], 0),
+        Err(SysError::TimedOut),
+    );
+    ok &= check(
+        "bounded call on a Notification",
+        sys::call_timeout(NOTE, info, [0; 4], 1),
+        Err(SysError::InvalidCap),
+    );
+    ok &= check(
+        "bounded call with a receive slot",
+        sys::syscall(sys::number::CALL_TIMEOUT, ENDPOINT, info, [0; 4], NOTE, 1),
+        Err(SysError::InvalidSyscall),
+    );
+    ok &= check(
+        "bounded call with a capability",
+        sys::call_timeout(ENDPOINT, MessageInfo::new(0, 0, 1), [0; 4], 0),
+        Err(SysError::TooManyCaps),
+    );
+    let wait = sys::call_timeout(ENDPOINT, info, [0; 4], 2);
+    // The boot harness checks the exact result against the machine.
+    let expected = if wait == Err(SysError::Unsupported) {
+        SysError::Unsupported
+    } else {
+        SysError::TimedOut
+    };
+    ok &= check("bounded call without a receiver", wait, Err(expected));
+    if expected == SysError::Unsupported {
+        return ok;
+    }
+    ok &= check(
+        "bounded console call",
+        sys::call_timeout(CONSOLE, info, [0; 4], 100),
+        Ok(()),
+    );
+
+    // Reuse the endpoint after a queued timeout. The child must see
+    // the handshake, then lose the next reply slot while waiting on WAITS.
+    MODE.store(3, Ordering::Release);
+    ok &= check(
+        "start the slow server",
+        sys::invoke(RUN, label::THREAD_RESUME, &[]),
+        Ok(()),
+    );
+    let ready = sys::call_timeout(ENDPOINT, MessageInfo::new(35, 0, 0), [0; 4], 100);
+    if !check("slow server ready", ready, Ok(())) || !ready.is_ok_and(|r| r.info.label() == 35) {
+        let _ = sys::invoke(RUN, label::THREAD_SUSPEND, &[]);
+        return false;
+    }
+    ok &= check(
+        "bounded call waiting for a reply",
+        sys::call_timeout(ENDPOINT, MessageInfo::new(36, 0, 0), [0; 4], 4),
+        Err(SysError::TimedOut),
+    );
+    ok &= check("let it reply", signal(WAITS, 1), Ok(()));
+    ok &= bits("late reply refused", TOLD, 4);
+    settle();
+    ok
 }
 
 /// Give the scheduler to everyone else for a while.
@@ -202,6 +279,7 @@ fn thread_checks() -> bool {
     ok &= check("start it", resume(), Ok(()));
     ok &= bits("it signals 1", TOLD, 1);
     settle();
+    ok &= timeout_checks();
     // Stopped while it waits: a signal then finds no waiter.
     MODE.store(1, Ordering::Release);
     ok &= check("start it again, to wait", resume(), Ok(()));
