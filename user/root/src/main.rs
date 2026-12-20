@@ -97,8 +97,6 @@ const TEST_CARD: [u8; 6] = [0x52, 0x54, 0x00, 0x4d, 0x41, 0x47];
 /// gateway of QEMU's user network.
 const OUR_IP: [u8; 4] = [10, 0, 2, 77];
 const GATEWAY_IP: [u8; 4] = [10, 0, 2, 2];
-/// Bytes of an ARP request.
-const ARP: usize = 42;
 /// Times the card is asked for the answer.
 const PATIENCE: u32 = 10_000;
 /// Where a frame is filled before a server gets it: under the same page table
@@ -353,26 +351,6 @@ fn write_shared(which: Virtio, bytes: &[u8]) {
     }
 }
 
-/// An ARP request from `mac` for the gateway.
-fn arp_request(mac: [u8; 6]) -> [u8; ARP] {
-    let mut frame = [0; ARP];
-    frame[..6].fill(0xff);
-    frame[6..12].copy_from_slice(&mac);
-    // ARP over Ethernet and IPv4, a request.
-    frame[12..22].copy_from_slice(&[0x08, 0x06, 0, 1, 0x08, 0, 6, 4, 0, 1]);
-    frame[22..28].copy_from_slice(&mac);
-    frame[28..32].copy_from_slice(&OUR_IP);
-    frame[38..].copy_from_slice(&GATEWAY_IP);
-    frame
-}
-
-fn is_arp_reply(frame: &[u8; ARP]) -> bool {
-    frame[12..14] == [0x08, 0x06]
-        && frame[20..22] == [0, 2]
-        && frame[28..32] == GATEWAY_IP
-        && frame[38..] == OUR_IP
-}
-
 /// Read the card's address and, if it is the test card, ask the gateway for
 /// its address and wait for the answer.
 fn use_card() -> Result<(), SysError> {
@@ -386,14 +364,30 @@ fn use_card() -> Result<(), SysError> {
     if mac != TEST_CARD {
         return Ok(());
     }
-    write_shared(NET_DRIVER, &arp_request(mac));
-    if ask(NET_DRIVER, net::protocol::SEND, ARP as u64)?.0 != net::protocol::DONE {
+    let query = arp::Query {
+        local_mac: mac,
+        local_ip: OUR_IP,
+        target_ip: GATEWAY_IP,
+    };
+    write_shared(NET_DRIVER, &query.request());
+    if ask(NET_DRIVER, net::protocol::SEND, arp::FRAME_LEN as u64)?.0 != net::protocol::DONE {
         return Err(SysError::InvalidSyscall);
     }
     for _ in 0..PATIENCE {
         match ask(NET_DRIVER, net::protocol::RECEIVE, 0)? {
             (net::protocol::DONE, len) => {
-                if len >= ARP as u64 && is_arp_reply(&read_shared(NET_DRIVER)) {
+                // Only snapshot the fixed header. A shorter frame leaves
+                // stale data in the rest of the page, and padding is irrelevant.
+                let len = u32::try_from(len).map_err(|_| SysError::InvalidSyscall)?;
+                if !net::FRAME.contains(&len) {
+                    return Err(SysError::InvalidSyscall);
+                }
+                if len < arp::FRAME_LEN as u32 {
+                    continue;
+                }
+                let frame = read_shared::<{ arp::FRAME_LEN }>(NET_DRIVER);
+                if let Some(gateway) = query.reply(&frame) {
+                    say(format_args!("root: gateway MAC {gateway:02x?}"));
                     say(format_args!("root: the network answered"));
                     return Ok(());
                 }

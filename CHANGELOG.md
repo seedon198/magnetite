@@ -40,6 +40,9 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- The QEMU network check now resolves the gateway MAC with a host-tested
+  [ARP library](libs/arp/src/lib.rs) and verifies it against the host's
+  Ethernet capture (#21).
 - QEMU regression tests for a crowded PCI bus and the actual
   `cargo xtask run` command. CI also tries `--kvm` on runners with KVM (#212).
 - **A network driver in user space**

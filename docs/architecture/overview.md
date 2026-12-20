@@ -63,6 +63,20 @@ The [network driver](../adr/0032-virtio-net-server.md) keeps its shared page
 outside the device's DMA mappings. It copies frames between the shared page
 and private buffers so the client cannot change a frame in flight.
 
+## Checking the gateway in QEMU
+
+The [root server](../../user/root/src/main.rs) reads the card's MAC address.
+Only the QEMU test address `52:54:00:4d:41:47` triggers an ARP request.
+Root asks for `10.0.2.2` from `10.0.2.77` and polls for a reply up to
+10,000 times. It checks the frame length before copying the first 42 bytes
+out of the shared page. A shorter frame can leave stale data after its end.
+
+The [ARP library](../../libs/arp/src/lib.rs) checks the Ethernet and IPv4
+ARP headers, both protocol addresses and the destination MAC. The sender
+MAC must be a distinct unicast address and match the Ethernet source.
+Padding is ignored. The boot test compares the gateway address reported
+over serial with a [capture outside the guest](../../scripts/check-boot-arp.py).
+
 ## Looking up a PCI function
 
 The device manager reports a count and answers zero-based queries in
