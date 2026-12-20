@@ -492,12 +492,15 @@ impl Rng {
 
 #[test]
 fn random_operations_keep_every_invariant() {
-    for seed in 1..=200u64 {
+    // Miri interprets the full tree walk after every operation. Sample two
+    // shorter sequences there and keep the native suite at 60,000 operations.
+    let (seeds, steps) = if cfg!(miri) { (2u64, 64) } else { (200, 300) };
+    for seed in 1..=seeds {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut st = Store::new();
         let mut m = Model::default();
         let mut next_id = 1;
-        for _ in 0..300 {
+        for _ in 0..steps {
             let full = st.occupied();
             let free = st.empty();
             match rng.below(10) {

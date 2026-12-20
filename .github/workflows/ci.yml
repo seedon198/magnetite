@@ -75,6 +75,23 @@ jobs:
       - name: asm entry points in .text
         run: ./scripts/check-asm-sections.sh
 
+  # The workspace default members select the host libraries. Keep Miri's
+  # nightly local to this job so normal builds stay on the pinned stable Rust.
+  miri:
+    name: Miri (host libraries)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MIRI_TOOLCHAIN: nightly-2026-12-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned nightly with Miri
+        run: rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri,rust-src --no-self-update
+      - name: Interpret host library tests
+        run: cargo "+$MIRI_TOOLCHAIN" miri test --lib --locked
+
   # Enforce the unsafe-code policy (ADR 0007).
   unsafe-policy:
     name: Unsafe policy
