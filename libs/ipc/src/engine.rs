@@ -98,12 +98,19 @@ enum State {
     /// Queued on an endpoint, waiting for a sender. `slot` is where an
     /// incoming capability may land.
     Receiving { slot: Option<CapId> },
-    /// Made a `Call` that a receiver took; waiting for its reply. `slot` is
-    /// where a capability carried by the reply may land: naming one is the
-    /// caller's consent to receive a capability.
-    AwaitingReply { slot: Option<CapId> },
+    /// The request was taken. Keep its budget and the matching reply slot
+    /// here so cancellation never needs the old endpoint again.
+    AwaitingReply { call: Call, server: ThreadId },
     /// Queued on a Notification, waiting for a signal.
     Waiting,
+}
+
+/// Carried from the sender queue into the reply wait. A timed call can
+/// neither send a capability nor consent to receiving one (ADR 0036).
+#[derive(Debug, Clone, Copy)]
+enum Call {
+    Blocking(Option<CapId>),
+    Timed(u64),
 }
 
 /// A message on its way: everything a queued sender needs to complete later.
@@ -113,8 +120,8 @@ struct Pending {
     badge: u64,
     /// The sender's slot holding the capability to transfer, if any.
     cap: Option<CapId>,
-    /// `Some(reply_slot)` for a `Call`: the sender then awaits a reply.
-    call: Option<Option<CapId>>,
+    /// Only a call waits for a reply.
+    call: Option<Call>,
 }
 
 /// One thread's IPC state.
@@ -199,8 +206,77 @@ impl Ipc {
         cap: Option<CapId>,
         reply_recv_slot: Option<CapId>,
     ) -> Outcome {
-        let call = Some(reply_recv_slot);
+        let call = Some(Call::Blocking(reply_recv_slot));
         self.send_inner(caps, ep, me, ep_rights, ep_badge, msg, cap, call)
+    }
+
+    /// Call an endpoint with one budget for both rendezvous and reply.
+    /// Zero ticks fails immediately, even if a receiver is already waiting.
+    /// Both messages are register-only.
+    pub fn call_timeout<C: CapAccess>(
+        &mut self,
+        caps: &mut C,
+        ep: &mut EndpointQueue,
+        me: ThreadId,
+        ep_rights: Rights,
+        ep_badge: u64,
+        msg: Message,
+        ticks: u64,
+    ) -> Outcome {
+        self.send_inner(
+            caps,
+            ep,
+            me,
+            ep_rights,
+            ep_badge,
+            msg,
+            None,
+            Some(Call::Timed(ticks)),
+        )
+    }
+
+    /// Charge one delivered timer tick to every timed call. For a queued
+    /// sender, `with_queue` must run the supplied edit on its endpoint queue
+    /// and persist it before returning. No queue is touched once a receiver
+    /// has taken the call. The caller's own reply slot survives a nested call.
+    pub fn tick(
+        &mut self,
+        mut with_queue: impl FnMut(ThreadId, &mut dyn FnMut(&mut EndpointQueue)),
+    ) -> Outcome {
+        let mut out = Outcome::new(Effect::Done);
+        for i in 0..MAX_THREADS {
+            let (remaining, server) = match &mut self.t[i].state {
+                State::Sending(Pending {
+                    call: Some(Call::Timed(n)),
+                    ..
+                }) => (n, None),
+                State::AwaitingReply {
+                    call: Call::Timed(n),
+                    server,
+                } => (n, Some(*server)),
+                _ => continue,
+            };
+            *remaining -= 1;
+            if *remaining != 0 {
+                continue;
+            }
+            let caller = ThreadId(i);
+            if let Some(server) = server {
+                self.clear_reply(server, caller);
+            } else {
+                with_queue(caller, &mut |q| self.unlink(q, caller));
+            }
+            self.t[i].state = State::Idle;
+            self.t[i].result = Some(Err(IpcError::TimedOut));
+            out.push(caller);
+        }
+        out
+    }
+
+    fn clear_reply(&mut self, server: ThreadId, caller: ThreadId) {
+        let slot = &mut self.t[server.0].reply_to;
+        assert_eq!(*slot, Some(caller), "ipc: inconsistent reply slot");
+        *slot = None;
     }
 
     /// Receive through an endpoint capability with `ep_rights`, blocking
@@ -238,8 +314,12 @@ impl Ipc {
         let Some(caller) = self.t[me.0].reply_to else {
             return self.fail(me, IpcError::NoReplySlot);
         };
-        let State::AwaitingReply { slot } = self.t[caller.0].state else {
+        let State::AwaitingReply { call, .. } = self.t[caller.0].state else {
             unreachable!("ipc: the thread in a reply slot awaits a reply");
+        };
+        let slot = match call {
+            Call::Blocking(slot) => slot,
+            Call::Timed(_) => None,
         };
         let reply = Pending {
             msg,
@@ -369,11 +449,7 @@ impl Ipc {
                     self.unlink(q, t);
                 }
             }
-            State::AwaitingReply { .. } => {
-                if let Some(r) = self.t.iter_mut().find(|r| r.reply_to == Some(t)) {
-                    r.reply_to = None;
-                }
-            }
+            State::AwaitingReply { server, .. } => self.clear_reply(server, t),
             State::Idle => {}
         }
         self.t[t.0] = Tcb::IDLE;
@@ -440,10 +516,18 @@ impl Ipc {
         ep_badge: u64,
         msg: Message,
         cap: Option<CapId>,
-        call: Option<Option<CapId>>,
+        call: Option<Call>,
     ) -> Outcome {
         if !ep_rights.contains(Rights::SEND) {
             return self.fail(me, IpcError::MissingRight);
+        }
+        if let Some(Call::Timed(ticks)) = call {
+            if msg.info.caps() != 0 {
+                return self.fail(me, IpcError::TooManyCaps);
+            }
+            if ticks == 0 {
+                return self.fail(me, IpcError::TimedOut);
+            }
         }
         if msg.info.caps() == 1 && !ep_rights.contains(Rights::GRANT) {
             return self.fail(me, IpcError::NoGrant);
@@ -454,7 +538,7 @@ impl Ipc {
         // A caller consents to a capability in the reply by naming an empty
         // slot; a full one is its own mistake, refused now rather than failing
         // the server's reply later.
-        if let Some(Some(slot)) = call {
+        if let Some(Call::Blocking(Some(slot))) = call {
             if !caps.is_empty(me, slot) {
                 return self.fail(me, IpcError::ReceiveSlotFull);
             }
@@ -599,8 +683,8 @@ impl Ipc {
     ) -> bool {
         self.deliver(caps, p, s, r, slot);
         match p.call {
-            Some(reply_slot) => {
-                self.t[s.0].state = State::AwaitingReply { slot: reply_slot };
+            Some(call) => {
+                self.t[s.0].state = State::AwaitingReply { call, server: r };
                 self.t[r.0].reply_to = Some(s);
                 false
             }

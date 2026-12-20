@@ -77,7 +77,8 @@ impl MessageInfo {
 // ADR 0019 decision 6. Registers: `rax` = number in, error out (0 = success);
 // `rdi` = capability slot in, badge out; `rsi` = `MessageInfo`; `rdx`, `r8`,
 // `r9`, `r10` = message registers 0 to 3; `r12` = receive slot (`NO_SLOT` for
-// none); `r13` = the slot of the capability to send.
+// none); `r13` = the slot of the capability to send, or the
+// timeout in ticks for CallTimeout.
 
 use crate::invoke::{InvokeError, Method};
 use crate::object::ObjectKind;
@@ -101,6 +102,8 @@ pub mod sys {
     pub const YIELD: u64 = 6;
     /// End the calling thread.
     pub const EXIT: u64 = 7;
+    /// Call an endpoint with a relative tick budget in r13 and no capabilities.
+    pub const CALL_TIMEOUT: u64 = 8;
 }
 
 /// "No slot" in `r12` (receive slot): refuse an incoming capability.
@@ -115,7 +118,7 @@ pub enum SysError {
     MissingRight = 1,
     /// A capability was sent through an endpoint capability without `GRANT`.
     NoGrant = 2,
-    /// The message claims more than one capability.
+    /// The message claims more capabilities than this operation accepts.
     TooManyCaps = 3,
     /// The slot naming the capability to send is empty.
     SourceEmpty = 4,
@@ -143,7 +146,7 @@ pub enum SysError {
     CapNotPermitted = 15,
     /// The Untyped region cannot satisfy a retype.
     OutOfMemory = 16,
-    /// The method is not supported with these arguments.
+    /// The operation is unavailable with these arguments or on this machine.
     Unsupported = 17,
     /// The slot the syscall names is null, empty, out of range or the wrong
     /// kind of capability for the operation.
@@ -160,6 +163,8 @@ pub enum SysError {
     MissingTable = 22,
     /// The capability is already mapped, or the address already is.
     AlreadyMapped = 23,
+    /// A bounded endpoint call ran out of ticks before a reply arrived.
+    TimedOut = 24,
 }
 
 impl SysError {
@@ -198,6 +203,7 @@ impl SysError {
             21 => Revoked,
             22 => MissingTable,
             23 => AlreadyMapped,
+            24 => TimedOut,
             _ => return None,
         })
     }
@@ -550,7 +556,7 @@ mod tests {
 
     // ---------------------------------------------------------------- syscall ABI
 
-    const ALL_ERRORS: [SysError; 23] = [
+    const ALL_ERRORS: [SysError; 24] = [
         SysError::MissingRight,
         SysError::NoGrant,
         SysError::TooManyCaps,
@@ -574,6 +580,7 @@ mod tests {
         SysError::Revoked,
         SysError::MissingTable,
         SysError::AlreadyMapped,
+        SysError::TimedOut,
     ];
 
     fn msg(label: u32, length: u8, mr: [u64; MSG_REGISTERS]) -> Result<Method, SysError> {
@@ -587,7 +594,7 @@ mod tests {
             assert_eq!(SysError::from_code(e.code()), Some(*e));
         }
         assert_eq!(SysError::from_code(0), None);
-        assert_eq!(SysError::from_code(24), None);
+        assert_eq!(SysError::from_code(25), None);
     }
 
     #[test]

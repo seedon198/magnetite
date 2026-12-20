@@ -70,8 +70,14 @@ if [[ "$MODE" == uefi-nopit ]]; then
     MARKERS+=(
         '^\[WARN\] lapic: timer start failed: CalibrationFailed'
         '^\[INFO\] ready: .*cooperative scheduling'
+        '^\[INFO\] console\[1\]: checks: bounded call without a receiver: Unsupported[[:space:]]*$'
     )
     EXPECTED_WARNINGS='^\[WARN\] lapic: timer start failed: CalibrationFailed$'
+else
+    MARKERS+=(
+        '^\[INFO\] console\[1\]: checks: bounded call without a receiver: TimedOut[[:space:]]*$'
+        '^\[INFO\] console\[1\]: checks: late reply refused: ok[[:space:]]*$'
+    )
 fi
 
 qemu=(qemu-system-x86_64)

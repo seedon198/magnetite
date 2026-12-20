@@ -134,10 +134,22 @@ startup it checks that its other slots are empty. Root verifies that the
 capability used for the parser's mapping cannot grant write access.
 
 A compromised parser could still return a plausible address or stop
-replying. ARP cannot authenticate the sender, and synchronous calls have
-no timeout (#206). Root checks the response format and uses the result
+replying. ARP cannot authenticate the sender. Root checks the response
+format and uses the result
 only for the [QEMU boot check](overview.md#checking-the-gateway-in-qemu).
 The address grants no authority.
+
+### Unresponsive servers
+
+Root uses [bounded calls](../adr/0036-bounded-ipc-calls.md) for the device
+manager, drivers and packet server. Expiry removes a queued request or
+invalidates the outstanding reply. Work already delivered may still
+complete, including a disk write or transmission. Root exits startup on
+timeout without retrying or reusing a shared page. The kernel treats that
+exit as a boot failure. Timers count delivered ticks. On a machine without
+a periodic timer, root deliberately uses blocking calls. A server can still
+stall a cooperative system. The separate [startup check](scheduling.md#root-server-readiness)
+also covers waiting for a driver's readiness signal.
 
 ## Out of scope (currently)
 

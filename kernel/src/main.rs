@@ -72,6 +72,8 @@ const TIMER_HZ: u32 = 100;
 const LAPIC_MMIO_VA: u64 = 0xffff_fe00_0000_0000;
 /// Timer interrupts taken since the LAPIC timer started.
 static TICKS: AtomicU64 = AtomicU64::new(0);
+/// A positive CallTimeout budget is only meaningful with periodic ticks.
+static TIMER_RUNNING: AtomicBool = AtomicBool::new(false);
 /// Context switches forced by the timer (as opposed to a cooperative yield).
 static PREEMPTIONS: AtomicU64 = AtomicU64::new(0);
 
@@ -1140,12 +1142,9 @@ fn exit_current() -> ! {
         .expect("sched: exit with an empty run queue");
     // A caller waiting on this thread for a reply would wait forever: wake it
     // with an error (lock order: IPC before SCHED).
-    let woken = ipc::exit_thread(cur);
+    ipc::exit_thread(cur);
     let next = {
         let mut s = SCHED.lock();
-        for t in woken.woken() {
-            s.admit(t);
-        }
         s.remove(cur);
         thread::mark_exited(cur);
         // Removing the front makes the next thread in line current.
@@ -1170,6 +1169,8 @@ fn timer_interrupt(frame: &mut hal::idt::TrapFrame) {
     // before this handler resumes, and the APIC delivers no further timer
     // interrupt until this one is acknowledged.
     hal::lapic::eoi();
+    // Make expired callers runnable before choosing the next thread.
+    ipc::tick();
     // Ring 3 is preempted too: each user thread enters the kernel on its own
     // kernel stack (#82), so its TrapFrame stays put while others run.
     let from_user = frame.cs & 3 == 3;
@@ -1283,6 +1284,7 @@ fn init_preemption() -> bool {
         cfg.ticks_per_ms, TIMER_HZ, cfg.initial_count, TIMER_VECTOR
     );
 
+    TIMER_RUNNING.store(true, Ordering::Relaxed);
     hal::cpu::enable_interrupts();
     true
 }

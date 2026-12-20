@@ -126,6 +126,11 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
   in CI and check the disk contents and network response.
 - [x] Check root readiness against the [timer](architecture/scheduling.md#root-server-readiness)
   when available and test the cooperative fallback (#204).
+- [x] Bound [register-only IPC calls](adr/0036-bounded-ipc-calls.md)
+  across delivery and reply. Test late replies, queue cleanup and the
+  cooperative fallback (#206).
+- [ ] Define how to report server faults and restart a failed driver
+  without reusing its active device or buffers (#207).
 - [x] Boot the developer command headlessly in CI, including KVM when
   available (#212).
 - [x] Deliver a [test interrupt](adr/0035-device-interrupts.md) to a single

@@ -212,7 +212,7 @@ fn device_manager(slots: &mut Slots) -> Result<(), SysError> {
     }
     // Ask it for the first function, to see that it answers.
     let info = MessageInfo::new(0, 1, 0);
-    let reply = sys::call(DEVICE_MANAGER.requests, info, [0; 4], sys::NO_SLOT)?;
+    let reply = service_call(DEVICE_MANAGER, info, [0; 4])?;
     let first = pci::Function::from_words(reply.mr).ok_or(SysError::InvalidSyscall)?;
     say(format_args!(
         "root: the device manager serves {found} devices, first {:04x}:{:04x}",
@@ -242,7 +242,7 @@ fn serial_driver(slots: &mut Slots) -> Result<(), SysError> {
         mr[i / 8] |= u64::from(*b) << (8 * (i % 8));
     }
     let info = MessageInfo::new(line.len() as u32, 4, 0);
-    let reply = sys::call(SERIAL_DRIVER.requests, info, mr, sys::NO_SLOT)?;
+    let reply = service_call(SERIAL_DRIVER, info, mr)?;
     if reply.mr[0] != line.len() as u64 {
         return Err(SysError::InvalidSyscall);
     }
@@ -258,7 +258,7 @@ fn find(device_id: u16) -> Result<Option<u64>, SysError> {
     for i in 0..32 * 8 {
         let info = MessageInfo::new(0, 1, 0);
         let mr = [i, 0, 0, 0];
-        let reply = sys::call(DEVICE_MANAGER.requests, info, mr, sys::NO_SLOT)?;
+        let reply = service_call(DEVICE_MANAGER, info, mr)?;
         if reply.mr == [0; 4] {
             break;
         }
@@ -338,11 +338,27 @@ fn net_driver(slots: &mut Slots) -> Result<(), SysError> {
     Ok(())
 }
 
+/// Allow one service call two seconds at the current 100 Hz. A timerless
+/// kernel returns Unsupported before sending, so only that case can fall
+/// back to Call. On timeout the server might already be acting on a request.
+/// Propagate the failure out of startup without reusing a shared page.
+fn service_call(
+    server: Server,
+    info: MessageInfo,
+    words: [u64; 4],
+) -> Result<sys::Received, SysError> {
+    const CALL_TICKS: u64 = 200;
+    match sys::call_timeout(server.requests, info, words, CALL_TICKS) {
+        Err(SysError::Unsupported) => sys::call(server.requests, info, words, sys::NO_SLOT),
+        result => result,
+    }
+}
+
 /// Ask a driver; returns the outcome and the value.
 fn ask(which: Virtio, request: u32, arg: u64) -> Result<(u64, u64), SysError> {
     let info = MessageInfo::new(request, 1, 0);
     let mr = [arg, 0, 0, 0];
-    let reply = sys::call(which.server.requests, info, mr, sys::NO_SLOT)?;
+    let reply = service_call(which.server, info, mr)?;
     if reply.info != MessageInfo::new(0, 4, 0) || reply.mr[2..] != [0, 0] {
         return Err(SysError::InvalidSyscall);
     }
@@ -408,7 +424,7 @@ fn parser_call(
 ) -> Result<[u64; 4], SysError> {
     write_shared(SNAPSHOT_AT, header);
     let info = MessageInfo::new(op, 3, 0);
-    let reply = sys::call(PARSER.requests, info, words, sys::NO_SLOT)?;
+    let reply = service_call(PARSER, info, words)?;
     if reply.info != MessageInfo::new(0, 4, 0) {
         return Err(SysError::InvalidSyscall);
     }

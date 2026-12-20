@@ -18,7 +18,7 @@ object by anything but a slot in the caller's own capability space.
 | `rsi` | `MessageInfo` (label, length, capability count) | `MessageInfo` |
 | `rdx`, `r8`, `r9`, `r10` | message registers 0 to 3 | message registers 0 to 3 |
 | `r12` | receive slot, or `u64::MAX` for none | unchanged |
-| `r13` | slot of the capability to send, if `MessageInfo` carries one | unchanged |
+| `r13` | tick budget for `CallTimeout`, otherwise the slot of a capability to send | unchanged |
 
 `rcx` and `r11` are clobbered by the instruction (return address and flags).
 Every other register is preserved, and no kernel value ever reaches a user
@@ -49,10 +49,20 @@ the GDT. The boot checks exercise ring-3 preemption after a syscall.
 | 5 | `ReplyRecv` | reply, then receive, in one step |
 | 6 | `Yield` | give up the processor |
 | 7 | `Exit` | end the calling thread |
+| 8 | `CallTimeout` | call an endpoint with a single tick budget for delivery and reply |
 
 Any other number returns `InvalidSyscall`. IPC semantics (rendezvous, badges,
 the reply slot, capability transfer) are in
 [ADR 0018](../adr/0018-synchronous-ipc.md).
+
+**`CallTimeout`** ([ADR 0036](../adr/0036-bounded-ipc-calls.md))
+requires `SEND` on an Endpoint. Use `NO_SLOT` in `r12` (any other value
+gives `InvalidSyscall`) and a relative `u64` budget in `r13`. The request
+must have zero capabilities (`TooManyCaps` otherwise). A reply carrying
+a capability fails on the server with `NoReceiveSlot`. Zero ticks returns
+`TimedOut` immediately. Without a periodic timer a positive budget returns
+`Unsupported` before sending. See [bounded calls](ipc.md#bounded-calls)
+for the delivery and retry rules.
 
 **`Recv` on a Notification** ([ADR 0022](../adr/0022-notification-wait.md))
 needs `RECV` on it. It returns the pending bits in `rdi` and clears them, at
@@ -167,6 +177,7 @@ the result in the message registers.
 | | | | 21 | `Revoked` |
 | | | | 22 | `MissingTable` |
 | | | | 23 | `AlreadyMapped` |
+| | | | 24 | `TimedOut` |
 
 `Revoked` wakes a thread blocked on an endpoint that was destroyed, because
 its last capability was deleted or revoked.

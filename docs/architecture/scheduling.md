@@ -107,5 +107,6 @@ polling a device without spending a fixed number of attempts.
 Without timer calibration the kernel can still detect an exit or a stall
 where only the boot thread can run. A peer that stays runnable forever
 can still delay boot indefinitely. The QEMU test has an independent host
-timeout for that case. This check covers startup only. It adds no timeout
-to ordinary IPC calls.
+timeout for that case. This startup check is independent of the
+[200-tick limit](ipc.md#bounded-calls) root applies to individual
+service requests when the timer is available.

@@ -44,6 +44,7 @@ accepted** - ADRs record the outcome of that discussion, they don't replace it.
 | [0033](0033-arp-parser-server.md) | Parse ARP replies in a separate server | Accepted |
 | [0034](0034-ipv4-headers.md) | Validate IPv4 headers in the isolated packet server | Accepted |
 | [0035](0035-device-interrupts.md) | Deliver one device interrupt to a private Notification | Proposed |
+| [0036](0036-bounded-ipc-calls.md) | Bound the wait for an IPC call | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, and
 open a PR labelled `adr`.

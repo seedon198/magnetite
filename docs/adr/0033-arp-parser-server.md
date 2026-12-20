@@ -82,8 +82,9 @@ compares the reported gateway MAC with the reply captured outside the guest.
 
 A parser fault stays in its own address space. The parser can still lie
 or stop replying. The result is diagnostic only, and ARP cannot authenticate
-the gateway. A bound on receive attempts cannot bound an individual
-[IPC call](../architecture/ipc.md#replies) that never returns (#206).
+the gateway. [ADR 0036](0036-bounded-ipc-calls.md) bounds each call
+when a periodic timer is available. On expiry, root abandons the page
+and ends startup.
 
 One page and one outstanding call suffice for the QEMU boot check.
 Concurrent callers would need separate inputs or explicit ownership
