@@ -93,6 +93,22 @@ fn picks_the_narrowest_table_depth_the_unit_walks() {
 }
 
 #[test]
+fn interrupt_targets_one_xapic_and_checks_every_source_bit() {
+    let words = |sid| InterruptEntry::new(sid, 0xab, 0x40).unwrap().words();
+    assert_eq!(words(0x0018), (0x0000_ab00_0040_0001, 0x4_0018));
+    assert_eq!(words(0x0019).1, 0x4_0019);
+    assert_eq!(words(0xfffe).1, 0x4_fffe);
+}
+
+#[test]
+fn interrupt_rejects_broadcast_and_reserved_vectors() {
+    assert_eq!(InterruptEntry::new(0x18, 0xff, 0x40), None);
+    for vector in [0, 0x1f, 0xff] {
+        assert_eq!(InterruptEntry::new(0x18, 0, vector), None);
+    }
+}
+
+#[test]
 fn encodes_the_entries_that_give_a_device_memory() {
     assert_eq!(root_entry(0x5000), 0x5001);
     assert_eq!(context_entry(0x7000, 3, 2), (0x7001, (2 << 8) | 1));

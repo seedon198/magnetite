@@ -22,8 +22,9 @@
 #
 # Every mode but one boots with an Intel IOMMU and QEMU's `edu` device, and
 # requires the kernel to block a DMA `edu` attempts (ADR 0028).
-# It must also block an interrupt `edu` raises and call devices confined
-# (ADR 0029). `uefi-nointremap` boots an IOMMU without interrupt remapping,
+# It must also block an interrupt `edu` raises, deliver one to its sole
+# owner and block another after revocation (ADRs 0029 and 0035).
+# `uefi-nointremap` boots an IOMMU without interrupt remapping,
 # where devices are not confined, and `uefi-noiommu` a machine without one.
 #
 # Every mode but `uefi-nopit` attaches a virtio disk with known contents. Where
@@ -88,8 +89,10 @@ else
         )
     else
         MARKERS+=(
-            '^\[INFO\] iommu: blocked a test interrupt'
+            '^\[INFO\] iommu: blocked a test interrupt from device 00:03\.0'
             '^\[INFO\] iommu: devices are confined'
+            '^\[INFO\] irq: delivered the test interrupt to its sole owner'
+            '^\[INFO\] iommu: blocked the revoked test interrupt'
             '^\[INFO\] pci: claimed 00:03.0'
             '^\[INFO\] pci: released 00:03.0'
         )
@@ -243,6 +246,11 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
     # Not anchored: firmware may leave terminal escapes on the same line.
     grep -aq 'serial: hello from user space' "$COM2" 2>/dev/null || found=0
     if [[ "$found" -eq 1 ]]; then
+        if [[ "$MODE" == uefi-noiommu || "$MODE" == uefi-nointremap ]] &&
+            grep -aqE '^\[INFO\] (irq: delivered|iommu: blocked the revoked)' "$LOG"; then
+            echo "boot-test[$MODE]: FAIL - interrupt test ran without confinement" >&2
+            exit 1
+        fi
         unexpected="$(tr -d '\r' < "$LOG" | grep -E '^\[(WARN|ERROR)\]' | grep -vE "$EXPECTED_WARNINGS" || true)"
         if [[ -n "$unexpected" ]]; then
             echo "boot-test[$MODE]: FAIL - the boot logged unexpected warnings:" >&2

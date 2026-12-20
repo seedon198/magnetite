@@ -132,6 +132,12 @@ pub fn init(space: &mut AddressSpace, mmio_virt: u64) -> Result<u32, LapicError>
     Ok(read(REG_ID) >> 24)
 }
 
+/// The current xAPIC's physical ID once the controller is mapped.
+#[must_use]
+pub fn id() -> Option<u8> {
+    (BASE.load(Ordering::Acquire) != 0).then(|| (read(REG_ID) >> 24) as u8)
+}
+
 /// Calibrate the APIC timer against the PIT, then start it in periodic mode
 /// raising `vector` `hz` times per second. Interrupts are delivered once the
 /// caller enables them (RFLAGS.IF).

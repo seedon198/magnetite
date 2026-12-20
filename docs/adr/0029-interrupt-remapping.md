@@ -60,8 +60,9 @@ Options 1 and A.
 
 ## Consequences
 
-- No device can interrupt the CPU through the IOMMU. Delivering a driver's
-  interrupts later means adding entries to this table.
+- All device interrupts start blocked. [ADR 0035](0035-device-interrupts.md)
+  describes a temporary exception for the QEMU boot test. That route is
+  removed before user programs start.
 - QEMU may let compatibility format interrupts through even when they are
   disabled. The test therefore sends a remappable format request; blocking
   compatibility format would rest on the specification, not on a test.

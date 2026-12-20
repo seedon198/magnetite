@@ -45,6 +45,9 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- A QEMU [interrupt test](docs/adr/0035-device-interrupts.md) routes a
+  single message-signalled interrupt to a private Notification, revokes
+  it and verifies that the next interrupt is blocked (#211).
 - The [isolated packet server](docs/adr/0034-ipv4-headers.md) checks IPv4
   headers during the QEMU gateway exchange without receiving a payload
   or any device capability. A private virtual link exercises valid and

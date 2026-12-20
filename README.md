@@ -89,7 +89,9 @@ What works on `main` today, verified on every boot in QEMU:
 ## Not there yet
 
 - **Real hardware.** Only QEMU has been tested.
-- **Device interrupts.** All are blocked, so drivers poll.
+- **Interrupt-driven drivers.** A [boot check](docs/adr/0035-device-interrupts.md)
+  routes one interrupt to a kernel test server and revokes it. User-space
+  drivers still poll.
 - **A network stack.** The driver moves Ethernet frames. A bounded
   [ARP check](docs/architecture/overview.md#checking-the-gateway-in-qemu)
   resolves the QEMU gateway at boot. A separate server checks IPv4
