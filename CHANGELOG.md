@@ -48,6 +48,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- The [device isolation review](docs/adr/0040-device-isolation.md)
+  lists four open requirements for physical hardware, with separate
+  tracking issues for peer access, bridges, firmware addresses and reset
+  (#208).
 - A [ring-3 QEMU driver](docs/adr/0039-user-device-interrupt.md)
   handles two interrupts, acknowledges the device and rearms the route.
   Revoking the grant disconnects the source and wakes the waiting driver

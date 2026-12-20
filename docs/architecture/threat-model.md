@@ -85,8 +85,12 @@ map its own Frames into a 2 MiB window the device can DMA to
 ([ADR 0030](../adr/0030-pci-device-capability.md)). The device reaches those
 frames and no other memory; deleting a mapped Frame capability takes the
 frame away, transfers in flight drained, before the call returns.
-Devices may still reach each other's registers without passing the IOMMU, and
-the firmware's register addresses are trusted.
+Devices may still reach each other's registers without passing the IOMMU.
+The kernel trusts firmware register assignments and does not reset every
+device on release. The [hardware review](../adr/0040-device-isolation.md)
+explains the limits of the QEMU tests and tracks these conditions along
+with the bus 0 restriction.
+
 After boot, the root server holds the hardware capabilities and the servers
 it started keep their parts of them
 ([ADR 0027](../adr/0027-root-server.md)), so the root server is trusted.

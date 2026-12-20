@@ -67,7 +67,7 @@ Timing out a nested call leaves the server free to reply to its own client.
 A timeout can occur **after delivery**. The server may still use shared
 memory or complete device I/O. Avoid automatic retries and keep shared
 buffers intact until the old operation can no longer use them. Root gives
-each request to the device manager, drivers and ARP parser 200 ticks. It
+each request to the device manager, drivers and packet server 200 ticks. It
 abandons startup on timeout and falls back to blocking `Call` only on
 `Unsupported`.
 

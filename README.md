@@ -88,7 +88,8 @@ What works on `main` today, verified on every boot in QEMU:
 
 ## Not there yet
 
-- **Real hardware.** Only QEMU has been tested.
+- **Real hardware.** Testing covers QEMU. The [device isolation review](docs/adr/0040-device-isolation.md)
+  lists the checks still needed for physical devices.
 - **Interrupt-driven storage and networking.** A [QEMU test driver](docs/adr/0039-user-device-interrupt.md)
   handles interrupts in user space. The virtio disk and network drivers
   still poll.
