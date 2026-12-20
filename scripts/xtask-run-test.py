@@ -22,9 +22,11 @@ def check_boot(proc, log, timeout):
         data = log.read_bytes()
         if b"KERNEL PANIC" in data:
             return "kernel panic"
+        lines = data.splitlines()
+        if b"  unrecoverable exception - halting" in lines:
+            return "unrecoverable kernel exception"
         if proc.poll() is not None:
             return f"xtask exited early (status {proc.returncode})"
-        lines = data.splitlines()
         if any(line.startswith(b"[INFO] ready: ") for line in lines):
             missing = MARKERS.difference(lines)
             if missing:

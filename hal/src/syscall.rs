@@ -24,6 +24,7 @@ use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
 use crate::cell::Racy;
 use crate::cpu::{rdmsr, wrmsr};
+use crate::gdt::{KERNEL_CODE, KERNEL_DATA, USER_CODE, USER_DATA};
 
 const IA32_EFER: u32 = 0xC000_0080;
 const IA32_STAR: u32 = 0xC000_0081;
@@ -35,10 +36,20 @@ const IA32_SYSENTER_ESP: u32 = 0x175;
 const IA32_SYSENTER_EIP: u32 = 0x176;
 const EFER_SCE: u64 = 1 << 0;
 
-/// `STAR`: `syscall` loads kernel CS 0x08 / SS 0x10; the sysret base 0x18 yields
-/// user CS 0x28|3 and SS 0x20|3 (the GDT in `hal::gdt` is ordered for this, and
-/// keeps slot 0x18 itself null).
-const STAR_VALUE: u64 = (0x08u64 << 32) | (0x18u64 << 48);
+/// AMD SYSRET adds 8 to the return base for SS without forcing RPL 3
+/// (AMD64 APM vol. 3, SYSRET). Keep both RPL bits or a later interrupt
+/// return to that stack faults. The descriptor at offset 0x18 stays null.
+const SYSRET_BASE: u16 = USER_DATA - 8;
+const STAR_VALUE: u64 = ((KERNEL_CODE as u64) << 32) | ((SYSRET_BASE as u64) << 48);
+
+// Check the selectors the CPU derives from the actual MSR value.
+const _: () = {
+    let entry = (STAR_VALUE >> 32) as u16;
+    let ret = (STAR_VALUE >> 48) as u16;
+    assert!(entry & 3 == 0 && entry + 8 == KERNEL_DATA);
+    assert!(ret & 3 == 3 && ret + 8 == USER_DATA && ret + 16 == USER_CODE);
+};
+
 /// Clear on syscall entry: IF (no interrupts in the stub), TF, DF, AC and NT.
 /// User code can set NT with `popfq`; `syscall` would carry it into the
 /// kernel, the context switch does not save RFLAGS, and a later `iretq` with NT
@@ -310,10 +321,10 @@ global_asm!(
     "    mov r8,  [r11 + 40]", // mr1
     "    mov r9,  [r11 + 48]", // mr2
     "    mov r10, [r11 + 56]", // mr3
-    "    push 0x23",           // user SS
+    "    push {user_data}",    // user SS
     "    push rbx",            // user RSP
     "    push 0x202",          // RFLAGS (IF set)
-    "    push 0x2b",           // user CS
+    "    push {user_code}",    // user CS
     "    push rax",            // user RIP
     // Clear every register that is not an input: the kernel trampoline left
     // kernel addresses in them (r12 holds the entry point, rbp a kernel stack
@@ -328,4 +339,6 @@ global_asm!(
     "    xor r14d, r14d",
     "    xor r15d, r15d",
     "    iretq",
+    user_data = const USER_DATA,
+    user_code = const USER_CODE,
 );

@@ -2,7 +2,7 @@
 # Boot the kernel ISO headless in QEMU and assert the whole boot succeeds: the
 # serial console shows the boot checks' success, the root server running and `ready:`, which `kmain`
 # logs only after every boot-time self-check has passed. Fails at once if the
-# kernel panics. Exits 0 on success.
+# kernel panics or halts on an unrecoverable exception. Exits 0 on success.
 #
 # The markers match whole kernel log lines from their start, so text a user
 # task sends to the console (logged as `[INFO] console[N]: ...`) can never
@@ -48,7 +48,7 @@ MARKERS=(
     '^\[INFO\] task: the root server is running'
     '^\[INFO\] ready: '
 )
-PANIC_MARKER="KERNEL PANIC"
+FATAL_MARKERS='KERNEL PANIC|^  unrecoverable exception - halting'
 # Warnings this mode expects, as one extended regex ('' = none).
 EXPECTED_WARNINGS='^$'
 ISO="build/kernel.iso"
@@ -202,10 +202,10 @@ trap cleanup EXIT
 
 # Poll twice a second for the marker, or until QEMU exits or we time out.
 for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
-    # Panic first: a panic and the markers can land in the same poll.
-    if grep -qF "$PANIC_MARKER" "$LOG" 2>/dev/null; then
-        sleep 1 # let the panic report finish
-        echo "boot-test[$MODE]: FAIL - the kernel panicked. Serial log:" >&2
+    # A fatal error and the success markers can land in the same poll.
+    if grep -aqE "$FATAL_MARKERS" "$LOG" 2>/dev/null; then
+        sleep 1 # let the crash report finish
+        echo "boot-test[$MODE]: FAIL - kernel panic or unrecoverable exception. Serial log:" >&2
         echo "---------------------------------------------------------------" >&2
         cat "$LOG" >&2 || true
         echo "---------------------------------------------------------------" >&2

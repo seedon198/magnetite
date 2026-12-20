@@ -27,6 +27,9 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Fixed an AMD KVM boot failure when a timer interrupt resumed a user
+  thread after a system call. Both QEMU test scripts now report a fatal
+  exception immediately.
 - The device manager now answers queries for every PCI function it finds.
   The root server can start disk and network drivers beyond the first 32
   functions. It detects an unavailable inventory during startup (#205).

@@ -76,8 +76,8 @@ const fn segment(access: u8, flags: u8) -> u64 {
 // Access bytes: P|S set; code adds E; user sets DPL=3.
 // Flags nibble: G=0x8, DB=0x4, L=0x2.
 //
-// Slot 0x18 is only the base `STAR` hands `sysretq`, which loads fixed CS/SS
-// values (base + 16, base + 8) without reading the descriptor. It must stay
+// The SYSRET selector base 0x1b names slot 0x18 with RPL 3. `sysretq`
+// adds 16 for CS and 8 for SS without reading that slot. It must stay
 // null: a present 32-bit DPL 3 code segment there would let ring 3 far-return
 // into compatibility mode and `syscall` to `IA32_CSTAR` on a stack it chose
 // (#102). No ring-3 code descriptor here is anything but 64-bit.
