@@ -92,7 +92,11 @@ it started keep their parts of them
 ([ADR 0027](../adr/0027-root-server.md)), so the root server is trusted.
 The serial driver has COM2 alone, through eight I/O ports checked on every
 access; a serial port cannot reach memory
-([ADR 0026](../adr/0026-io-port-capability.md)). The disk driver has one
+([ADR 0026](../adr/0026-io-port-capability.md)). On a peer exit during
+the startup probe, the [supervisor](../adr/0038-serial-driver-recovery.md)
+stops the thread, removes its COM2 capability and revokes the dedicated
+memory budget before rebuilding once. It never retries a timed-out probe
+or replays a write whose effects are unknown. The disk driver has one
 virtio disk, and its device reaches the driver's queue page and the page
 shared with its client ([ADR 0031](../adr/0031-virtio-blk-server.md)). It
 refuses a device that would bypass the IOMMU. The client trusts the driver

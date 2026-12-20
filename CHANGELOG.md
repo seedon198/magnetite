@@ -45,6 +45,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- A [serial driver supervisor](docs/adr/0038-serial-driver-recovery.md)
+  can rebuild the driver once if it exits during the COM2 startup probe.
+  It never replays a write. Boot tests cover a real page fault and a
+  missing UART (#207).
 - The packet server can deliver [one UDP payload](docs/adr/0037-udp-delivery.md)
   of up to 16 bytes during the gateway check. A private QEMU link tests
   five rejected datagrams followed by a valid delivery and ARP reply (#21).

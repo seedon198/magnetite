@@ -34,6 +34,7 @@ const EMBEDDED_PROGRAMS: &[(&str, &str, &str)] = &[
     ("user-hello", "hello", "MAGNETITE_HELLO"),
     ("user-devmgr", "devmgr", "MAGNETITE_DEVMGR"),
     ("user-serial", "serial", "MAGNETITE_SERIAL"),
+    ("user-serial", "serial-fault", "MAGNETITE_SERIAL_FAULT"),
     ("user-disk", "disk", "MAGNETITE_DISK"),
     ("user-net", "net", "MAGNETITE_NET"),
     ("user-packet", "packet-server", "MAGNETITE_PACKET"),
@@ -124,7 +125,9 @@ fn cargo() -> String {
 /// so their flags never invalidate the kernel's build). Returns each
 /// program's (binary name, ELF path).
 fn build_user() -> Vec<(&'static str, PathBuf)> {
-    let packages: Vec<&str> = EMBEDDED_PROGRAMS.iter().map(|p| p.0).collect();
+    let mut packages: Vec<&str> = EMBEDDED_PROGRAMS.iter().map(|p| p.0).collect();
+    // One package can build multiple images, such as serial and serial-fault.
+    packages.dedup();
     cargo_user(&packages, &[]);
     // The build script resolves paths from its own package, so: absolute.
     let embedded: Vec<(&str, PathBuf)> = EMBEDDED_PROGRAMS

@@ -46,6 +46,7 @@ accepted** - ADRs record the outcome of that discussion, they don't replace it.
 | [0035](0035-device-interrupts.md) | Deliver one device interrupt to a private Notification | Proposed |
 | [0036](0036-bounded-ipc-calls.md) | Bound the wait for an IPC call | Accepted |
 | [0037](0037-udp-delivery.md) | Deliver one bounded UDP payload during the gateway check | Accepted |
+| [0038](0038-serial-driver-recovery.md) | Restart the serial driver once during its startup probe | Accepted |
 
 New ADR: copy [0000-template.md](0000-template.md), take the next number, and
 open a PR labelled `adr`.

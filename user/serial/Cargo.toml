@@ -13,6 +13,12 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "serial-fault"
+path = "src/fault.rs"
+test = false
+bench = false
+
 [dependencies]
 server = { path = "../../libs/server" }
 sys = { path = "../../libs/sys" }

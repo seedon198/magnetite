@@ -32,6 +32,9 @@ impl Registers for Chip {
     }
 
     fn write(&mut self, reg: u8, value: u8) -> Result<(), ()> {
+        if reg == FIFO && value & 0x02 != 0 {
+            self.looped.clear();
+        }
         let divisor = self.regs[3] & 0x80 != 0;
         if reg == 0 && !divisor {
             if self.regs[4] & 0x10 != 0 {
@@ -81,4 +84,19 @@ fn gives_up_on_a_chip_that_never_takes_a_byte() {
     };
     assert_eq!(send(&mut chip, b"x"), Err(Error::Timeout));
     assert!(chip.sent.is_empty());
+}
+
+#[test]
+fn reinitialization_clears_stale_data_latch_and_interrupts() {
+    let mut chip = Chip::default();
+    chip.regs[LINE as usize] = DIVISOR_LATCH;
+    chip.regs[MODEM as usize] = LOOPBACK;
+    chip.regs[INTERRUPTS as usize] = 0x0f;
+    chip.looped.push_back(0x55);
+    init(&mut chip).unwrap();
+    assert_eq!(chip.regs[INTERRUPTS as usize], 0);
+    assert_eq!(chip.regs[LINE as usize], FORMAT);
+    assert_eq!(chip.regs[MODEM as usize], NORMAL);
+    send(&mut chip, b"x").unwrap();
+    assert_eq!(chip.sent, b"x");
 }

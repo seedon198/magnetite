@@ -207,8 +207,11 @@ buffers a line per badge, logs it as `console[<badge>]: ...` at each newline,
 and replaces bytes that are not UTF-8 with U+FFFD.
 
 At every boot the checks task exercises the system calls, including every
-refusal above, and starts and stops each server. It then exits, and the kernel
-reclaims every frame it used. A third program, `user/fault`, reads kernel
+refusal above, and starts and stops each server. It also forces a page
+fault during the serial driver's first call, checks for `PeerExited` and
+[starts a replacement](../adr/0038-serial-driver-recovery.md) from the
+same memory budget. It then exits, and the kernel reclaims every frame
+it used. A third program, `user/fault`, reads kernel
 memory and is ended by its page fault.
 
 The root server then starts the device manager and the serial driver, reports

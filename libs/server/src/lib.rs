@@ -9,6 +9,8 @@
 //! it is host-tested; on bare metal, `Port` and `Syscalls` implement them
 //! with real system calls.
 
+pub mod serial;
+
 #[cfg(test)]
 mod tests;
 

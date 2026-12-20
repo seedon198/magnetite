@@ -20,6 +20,9 @@
 # calibration must notice and fall back to cooperative scheduling (#109), so
 # that mode also requires the warning and a cooperative `ready:` line.
 #
+# `uefi-no-com2` omits the second serial port. Both the replacement
+# driver and the one root starts must report its absence without writing.
+#
 # Every mode but one boots with an Intel IOMMU and QEMU's `edu` device, and
 # requires the kernel to block a DMA `edu` attempts (ADR 0028).
 # It must also block an interrupt `edu` raises, deliver one to its sole
@@ -38,13 +41,17 @@
 # 0032). In `uefi-other-mac` the driver must report the alternate address
 # and the packet capture must stay empty.
 #
-# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-ipv4|uefi-udp|uefi-other-mac|uefi-noiommu|uefi-nointremap>
+# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-no-com2|uefi-many-pci|uefi-ipv4|uefi-udp|uefi-other-mac|uefi-noiommu|uefi-nointremap>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 MODE="${1:-bios}"
+# The checks-only serial image faults before its probe reply (ADR 0038).
+SERIAL_FAULT='^\[INFO\] user: thread [0-9]+ killed: #PF page fault at 0x207000, error 0x4,'
 MARKERS=(
+    "$SERIAL_FAULT"
+    '^\[INFO\] console\[1\]: checks: restart the serial driver after PeerExited: ok'
     '^\[INFO\] pci: configuration space at '
     '^\[INFO\] task: boot checks confined'
     '^\[INFO\] task: the root server is running'
@@ -81,7 +88,19 @@ else
 fi
 
 qemu=(qemu-system-x86_64)
-qemu_args=(-M "$MACHINE" -cpu qemu64,+smep,+smap -m 256M -cdrom "$ISO" -serial "file:$LOG" -serial "file:$COM2" -display none -no-reboot)
+qemu_args=(-M "$MACHINE" -cpu qemu64,+smep,+smap -m 256M -cdrom "$ISO" -serial "file:$LOG" -display none -no-reboot)
+if [[ "$MODE" == uefi-no-com2 ]]; then
+    MARKERS+=(
+        '^\[INFO\] console\[1\]: checks: no COM2; the serial driver left'
+        '^\[INFO\] console\[2\]: root: no COM2; no serial driver'
+    )
+else
+    qemu_args+=(-serial "file:$COM2")
+    MARKERS+=(
+        '^\[INFO\] console\[1\]: checks: send a line through the replacement: ok'
+        '^\[INFO\] console\[2\]: root: the serial driver sends'
+    )
+fi
 
 if [[ "$MODE" == uefi-noiommu ]]; then
     MARKERS+=('^\[INFO\] iommu: none; no DMA capability will be given out')
@@ -200,7 +219,7 @@ case "$MODE" in
     bios)
         qemu_args+=(-boot d)
         ;;
-    uefi | uefi-nopit | uefi-many-pci | uefi-ipv4 | uefi-udp | uefi-other-mac | uefi-noiommu | uefi-nointremap)
+    uefi | uefi-nopit | uefi-no-com2 | uefi-many-pci | uefi-ipv4 | uefi-udp | uefi-other-mac | uefi-noiommu | uefi-nointremap)
         ovmf=""
         for cand in \
             /usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -223,7 +242,7 @@ case "$MODE" in
         qemu_args+=(-drive "if=pflash,unit=0,format=raw,file=${ovmf},readonly=on")
         ;;
     *)
-        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-ipv4|uefi-udp|uefi-other-mac|uefi-noiommu|uefi-nointremap>" >&2
+        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-no-com2|uefi-many-pci|uefi-ipv4|uefi-udp|uefi-other-mac|uefi-noiommu|uefi-nointremap>" >&2
         exit 2
         ;;
 esac
@@ -252,9 +271,27 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
     for m in "${MARKERS[@]}"; do
         grep -qE "$m" "$LOG" 2>/dev/null || found=0
     done
-    # Not anchored: firmware may leave terminal escapes on the same line.
-    grep -aq 'serial: hello from user space' "$COM2" 2>/dev/null || found=0
+    if [[ "$MODE" != uefi-no-com2 ]]; then
+        # Firmware may leave terminal escapes on the same line.
+        grep -aq 'serial: hello from user space' "$COM2" 2>/dev/null || found=0
+    fi
     if [[ "$found" -eq 1 ]]; then
+        if [[ $(grep -acE "$SERIAL_FAULT" "$LOG" || true) != 1 ]]; then
+            echo "boot-test[$MODE]: FAIL - expected exactly one serial driver fault" >&2
+            exit 1
+        fi
+        if [[ "$MODE" == uefi-no-com2 ]]; then
+            if [[ -s "$COM2" ]] || grep -aqE '^\[INFO\] console\[[12]\]: (checks: send a line through the replacement|root: the serial driver sends)' "$LOG"; then
+                echo "boot-test[$MODE]: FAIL - serial write without COM2" >&2
+                exit 1
+            fi
+        # One line from the replacement and one from root, no loopback byte.
+        elif [[ $(grep -ac 'serial: checks line$' "$COM2" || true) != 1 ||
+                $(grep -ac 'serial: hello from user space$' "$COM2" || true) != 1 ]] ||
+            LC_ALL=C grep -aq $'\xae' "$COM2"; then
+            echo "boot-test[$MODE]: FAIL - unexpected COM2 output" >&2
+            exit 1
+        fi
         if [[ "$MODE" == uefi-noiommu || "$MODE" == uefi-nointremap ]] &&
             grep -aqE '^\[INFO\] (irq: delivered|iommu: blocked the revoked)' "$LOG"; then
             echo "boot-test[$MODE]: FAIL - interrupt test ran without confinement" >&2

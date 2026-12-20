@@ -223,30 +223,25 @@ fn device_manager(slots: &mut Slots) -> Result<(), SysError> {
 }
 
 fn serial_driver(slots: &mut Slots) -> Result<(), SysError> {
-    let ports = [
-        (CONSOLE, CONSOLE, Rights::SEND),
-        (sys::COM2, 4, Rights::READ | Rights::WRITE),
-    ];
-    prepare(SERIAL_DRIVER, SERIAL_BUDGET)?;
-    // 1 when it is ready, 2 if the machine has no COM2.
-    match launch(SERIAL_DRIVER, slots, SERIAL, &ports)? {
-        1 => {}
-        2 => {
-            say(format_args!("root: no COM2; no serial driver"));
-            return Ok(());
-        }
-        _ => return Err(SysError::InvalidSyscall),
+    let driver = server::serial::Driver {
+        layout: SERIAL_DRIVER.layout,
+        requests: SERIAL_DRIVER.requests,
+        fill_at: FILL_AT,
+        stopped: None,
+    };
+    let split = [SERIAL_BUDGET, driver.layout.untyped];
+    sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &split)?;
+    let startup = driver.start(&mut Syscalls, slots, SERIAL, SERIAL)?;
+    if startup.restarted {
+        say(format_args!(
+            "root: serial driver restarted after PeerExited"
+        ));
     }
-    let line = b"serial: hello from user space\n";
-    let mut mr = [0u64; 4];
-    for (i, b) in line.iter().enumerate() {
-        mr[i / 8] |= u64::from(*b) << (8 * (i % 8));
+    if !startup.available {
+        say(format_args!("root: no COM2; no serial driver"));
+        return Ok(());
     }
-    let info = MessageInfo::new(line.len() as u32, 4, 0);
-    let reply = service_call(SERIAL_DRIVER, info, mr)?;
-    if reply.mr[0] != line.len() as u64 {
-        return Err(SysError::InvalidSyscall);
-    }
+    driver.write(&mut Syscalls, b"serial: hello from user space\n")?;
     say(format_args!("root: the serial driver sends"));
     Ok(())
 }
