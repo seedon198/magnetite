@@ -396,7 +396,9 @@ const H_THREAD: u64 = 47;
 const H_DONE: u64 = 48;
 /// The endpoint it serves on.
 const H_SERVE: u64 = 49;
-const H_FREE: u64 = 50;
+/// Use the upper half of the CNode for frames and tables. The range below
+/// the hardware slots had only 11 free slots, all used by the device manager.
+const H_FREE: u64 = 64;
 /// Where a frame is filled before the program gets it.
 const FILL_AT: u64 = CHILD_STACK + 2 * PAGE;
 
@@ -427,13 +429,13 @@ fn server_checks() -> bool {
 
 /// Split the program Untyped.
 fn program_budget() -> bool {
-    let split = sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &[64 * 1024, H_BUDGET]);
-    check("split 64 KiB for a program", split, Ok(()))
+    let split = sys::invoke(UNTYPED, label::UNTYPED_SPLIT, &[80 * 1024, H_BUDGET]);
+    check("split 80 KiB for a program", split, Ok(()))
 }
 
 /// Build the program in `image` from the program Untyped and start it.
 fn start(image: &[u8], caps: &[(u64, u64, sys::Rights)]) -> bool {
-    let mut slots = Slots::new(H_FREE, sys::DEVICE_CONTROL);
+    let mut slots = Slots::new(H_FREE, sys::ROOT_SLOTS);
     let layout = Layout {
         untyped: H_BUDGET,
         cnode: H_CNODE,
@@ -505,12 +507,12 @@ fn devmgr_checks() -> bool {
     if started {
         // QEMU's q35 has at least its host bridge, ISA bridge and SATA.
         let found = sys::wait(H_DONE).and_then(|n| match n {
-            3..=0xff => Ok(()),
+            3..=pci::MAX_FUNCTIONS => Ok(n),
             _ => Err(SysError::InvalidSyscall),
         });
         ok &= check("the device manager found the devices", found, Ok(()));
-        if ok {
-            ok &= ask_for_devices();
+        if let Ok(count) = found {
+            ok &= ask_for_devices(count);
         }
         settle();
     }
@@ -518,22 +520,24 @@ fn devmgr_checks() -> bool {
 }
 
 /// Query the device manager by number, then take its endpoint.
-fn ask_for_devices() -> bool {
+fn ask_for_devices(count: u64) -> bool {
     let ask = |i| {
         let info = MessageInfo::new(0, 1, 0);
-        sys::call(H_SERVE, info, [i, 0, 0, 0], sys::NO_SLOT)
-            .map(|r| pci::Function::from_words(r.mr))
+        sys::call(H_SERVE, info, [i, 0, 0, 0], sys::NO_SLOT).map(|r| r.mr)
     };
-    let first = ask(0).and_then(|f| match f {
+    let first = ask(0).and_then(|words| match pci::Function::from_words(words) {
         Some(f) if f.vendor == 0x8086 => Ok(()),
         _ => Err(SysError::InvalidSyscall),
     });
     let mut ok = check("its first device is Intel's", first, Ok(()));
-    let none = ask(100).and_then(|f| match f {
-        None => Ok(()),
-        Some(_) => Err(SysError::InvalidSyscall),
+    let last = ask(count - 1)
+        .and_then(|words| pci::Function::from_words(words).ok_or(SysError::InvalidSyscall));
+    ok &= check("it serves the last device", last, Ok(()));
+    let none = ask(count).and_then(|words| match words {
+        [0, 0, 0, 0] => Ok(()),
+        _ => Err(SysError::InvalidSyscall),
     });
-    ok &= check("it has no device 100", none, Ok(()));
+    ok &= check("it reports the end of the list", none, Ok(()));
     let taken = sys::revoke(sys::CNODE, H_SERVE)
         .and_then(|()| sys::invoke(sys::CNODE, label::CNODE_DELETE, &[H_SERVE]).map(|_| ()));
     ok &= check("take its endpoint", taken, Ok(()));
@@ -895,8 +899,7 @@ fn claim_checks() -> bool {
     ok
 }
 
-/// Slots for device frames (free once the program's Untyped is revoked), and
-/// where root maps one: a page after the one it fills frames at.
+/// Device frame slots and the mapping one page beyond the fill window.
 const DEV: u64 = 50;
 const DEV_COPY: u64 = 51;
 const DEV_KEPT: u64 = 52;

@@ -87,6 +87,88 @@ const NO_VENDOR: u16 = 0xffff;
 /// The header-type bit of a device with more than one function.
 const MULTIFUNCTION: u32 = 0x80 << 16;
 
+/// Maximum number of functions in one segment, across all 256 buses.
+pub const MAX_FUNCTIONS: u64 = 256 * 32 * 8;
+
+/// The device manager could not enumerate any functions or read a requested
+/// function. This fits neither a valid count nor a successful reply's first
+/// word. Zero would leave a waiter on the startup Notification asleep.
+pub const UNAVAILABLE: u64 = u64::MAX;
+
+/// An index into a scan of a fixed PCI topology. Keep common requests in
+/// memory and count functions per bus so later lookups read at most one bus.
+/// Even a completely populated bus has only 256 functions.
+pub struct Inventory {
+    first: [Option<Function>; 32],
+    per_bus: [u16; 256],
+    count: u32,
+}
+
+impl Inventory {
+    /// Build the index while reporting every function in scan order.
+    ///
+    /// # Errors
+    /// A configuration read failure discards the partial index.
+    pub fn scan<C: Config>(
+        config: &mut C,
+        mut found: impl FnMut(Function),
+    ) -> Result<Self, C::Error> {
+        let mut first = [None; 32];
+        let mut per_bus = [0; 256];
+        let mut cache = first.iter_mut();
+        let count = scan(config, |f| {
+            if let Some(slot) = cache.next() {
+                *slot = Some(f);
+            }
+            per_bus[usize::from(f.bus)] += 1;
+            found(f);
+        })?;
+        Ok(Self {
+            first,
+            per_bus,
+            count,
+        })
+    }
+
+    /// The number of functions found, including those outside the cache.
+    #[must_use]
+    pub fn count(&self) -> u32 {
+        self.count
+    }
+
+    /// Look up a zero-based ordinal in the same configuration space.
+    /// The topology must be unchanged since the scan. Returns `None` past
+    /// the end or if the selected bus no longer has enough functions.
+    ///
+    /// # Errors
+    /// The first configuration read failure while resolving an uncached entry.
+    pub fn get<C: Config>(
+        &self,
+        config: &mut C,
+        mut index: u64,
+    ) -> Result<Option<Function>, C::Error> {
+        if index >= u64::from(self.count) {
+            return Ok(None);
+        }
+        if let Some(&f) = self.first.get(index as usize) {
+            return Ok(f);
+        }
+        for (bus, &count) in (0..=u8::MAX).zip(&self.per_bus) {
+            if index < u64::from(count) {
+                return find(config, bus..=bus, |_| {
+                    if index == 0 {
+                        return true;
+                    }
+                    index -= 1;
+                    false
+                });
+            }
+            index -= u64::from(count);
+        }
+        Ok(None)
+    }
+}
+
 /// Call `found` for every function in `config`, in order; returns how many.
 ///
 /// Every bus is looked at, so bridges need not be followed.
@@ -95,7 +177,21 @@ const MULTIFUNCTION: u32 = 0x80 << 16;
 /// The first [`Config::Error`].
 pub fn scan<C: Config>(config: &mut C, mut found: impl FnMut(Function)) -> Result<u32, C::Error> {
     let mut count = 0;
-    for bus in 0..=u8::MAX {
+    find(config, 0..=u8::MAX, |f| {
+        count += 1;
+        found(f);
+        false
+    })?;
+    Ok(count)
+}
+
+/// Walk in bus/device/function order until the predicate accepts a function.
+fn find<C: Config>(
+    config: &mut C,
+    buses: core::ops::RangeInclusive<u8>,
+    mut accept: impl FnMut(Function) -> bool,
+) -> Result<Option<Function>, C::Error> {
+    for bus in buses {
         for device in 0..32u8 {
             let mut functions = 1;
             let mut function = 0u8;
@@ -103,15 +199,14 @@ pub fn scan<C: Config>(config: &mut C, mut found: impl FnMut(Function)) -> Resul
                 let offset =
                     u64::from(bus) << 20 | u64::from(device) << 15 | u64::from(function) << 12;
                 let Some(header) = config.header(offset)? else {
-                    return Ok(count);
+                    return Ok(None);
                 };
                 let vendor = header.ids as u16;
                 if vendor != NO_VENDOR {
                     if function == 0 && header.kind & MULTIFUNCTION != 0 {
                         functions = 8;
                     }
-                    count += 1;
-                    found(Function {
+                    let f = Function {
                         bus,
                         device,
                         function,
@@ -119,13 +214,16 @@ pub fn scan<C: Config>(config: &mut C, mut found: impl FnMut(Function)) -> Resul
                         device_id: (header.ids >> 16) as u16,
                         class: (header.class >> 24) as u8,
                         subclass: (header.class >> 16) as u8,
-                    });
+                    };
+                    if accept(f) {
+                        return Ok(Some(f));
+                    }
                 }
                 function += 1;
             }
         }
     }
-    Ok(count)
+    Ok(None)
 }
 
 /// A base address register of an ordinary function

@@ -114,6 +114,69 @@ fn stops_at_the_end_of_the_space_and_on_failure() {
 }
 
 #[test]
+fn inventory_preserves_scan_order_across_the_cache_and_sparse_buses() {
+    let mut s = space(256, &[]);
+    for device in 0..32 {
+        s.present
+            .insert(at(0, device, 0), header(1, 1, device == 31));
+    }
+    s.present
+        .insert(at(0, 31, 7), header(0x1af4, 0x1042, false));
+    s.present.insert(at(255, 1, 0), header(2, 3, true));
+    s.present.insert(at(255, 1, 4), header(2, 4, false));
+    let mut ordered = vec![];
+    let index = Inventory::scan(&mut s, |f| ordered.push(f)).unwrap();
+    assert_eq!(index.count(), 35);
+    for (i, f) in (0..).zip(ordered) {
+        assert_eq!(index.get(&mut s, i), Ok(Some(f)));
+    }
+    assert_eq!(index.get(&mut s, 32).unwrap().unwrap().device_id, 0x1042);
+    assert_eq!(index.get(&mut s, 35), Ok(None));
+    assert_eq!(index.get(&mut s, u64::MAX), Ok(None));
+
+    // Cached requests make no reads. Later requests skip unrelated buses
+    // and stop as soon as the requested function has been found.
+    s.broken = Some(at(0, 0, 0));
+    assert!(index.get(&mut s, 31).unwrap().is_some());
+    assert_eq!(index.get(&mut s, 32), Err(()));
+    assert!(index.get(&mut s, 33).unwrap().is_some());
+    s.broken = Some(at(255, 1, 3));
+    assert!(index.get(&mut s, 33).unwrap().is_some());
+    assert_eq!(index.get(&mut s, 34), Err(()));
+    assert!(Inventory::scan(&mut s, |_| {}).is_err());
+}
+
+#[test]
+fn inventory_covers_the_whole_segment_with_bounded_storage() {
+    struct Full;
+    impl Config for Full {
+        type Error = ();
+        fn header(&mut self, offset: u64) -> Result<Option<Header>, ()> {
+            let id = u16::try_from(offset >> 12).unwrap();
+            Ok(Some(header(1, id, true)))
+        }
+    }
+    let index = Inventory::scan(&mut Full, |_| {}).unwrap();
+    assert!(core::mem::size_of_val(&index) <= 1024);
+    assert_eq!(u64::from(index.count()), MAX_FUNCTIONS);
+    for i in [0, 31, 32, 255, 256, MAX_FUNCTIONS - 1] {
+        let f = index.get(&mut Full, i).unwrap().unwrap();
+        assert_eq!(f.to_words()[1], i);
+        assert_eq!(u64::from(f.device_id), i);
+    }
+    assert_eq!(index.get(&mut Full, MAX_FUNCTIONS), Ok(None));
+}
+
+#[test]
+fn an_empty_inventory_has_no_first_function() {
+    let mut s = space(0, &[]);
+    let index = Inventory::scan(&mut s, |_| panic!("empty space")).unwrap();
+    assert_eq!(index.count(), 0);
+    s.broken = Some(0);
+    assert_eq!(index.get(&mut s, 0), Ok(None));
+}
+
+#[test]
 fn a_function_survives_a_reply() {
     let f = Function {
         bus: 3,

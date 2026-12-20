@@ -36,7 +36,7 @@
 # through the driver, and a capture taken outside the machine must show both;
 # where they are not, the capture must show neither (ADR 0032).
 #
-# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu|uefi-nointremap>
+# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-noiommu|uefi-nointremap>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -100,6 +100,24 @@ else
     )
 fi
 
+# Put both virtio devices beyond the first 32 functions in scan order
+# (#205). Slots 4-7 each hold eight functions ahead of the disk and NIC.
+disk_slot=0x4
+net_slot=0x5
+if [[ "$MODE" == uefi-many-pci ]]; then
+    for slot in 4 5 6 7; do
+        for function in {0..7}; do
+            qemu_args+=(-device "pci-testdev,addr=0x${slot}.${function},multifunction=on")
+        done
+    done
+    disk_slot=0x8
+    net_slot=0x9
+    MARKERS+=(
+        '^\[INFO\] pci: claimed 00:08\.0'
+        '^\[INFO\] pci: claimed 00:09\.0'
+    )
+fi
+
 # The disk, after the other devices so their places do not move.
 DISK="build/disk-${MODE}.img"
 CAPTURE="build/net-${MODE}.pcap"
@@ -111,10 +129,10 @@ if [[ "$MODE" != uefi-nopit ]]; then
     printf 'MAGNETITE-DISK-0' > "$DISK"
     dd if=/dev/zero of="$DISK" bs=512 seek=64 count=0 2>/dev/null
     qemu_args+=(-drive "if=none,id=disk0,format=raw,file=${DISK}"
-        -device virtio-blk-pci,drive=disk0,addr=0x4,disable-legacy=on,iommu_platform=on)
+        -device virtio-blk-pci,drive=disk0,addr="$disk_slot",disable-legacy=on,iommu_platform=on)
     # No option ROM: firmware need not boot from it.
     qemu_args+=(-netdev user,id=net0
-        -device virtio-net-pci,netdev=net0,addr=0x5,mac=52:54:00:4d:41:47,disable-legacy=on,iommu_platform=on,romfile=
+        -device virtio-net-pci,netdev=net0,addr="$net_slot",mac=52:54:00:4d:41:47,disable-legacy=on,iommu_platform=on,romfile=
         -object "filter-dump,id=dump0,netdev=net0,file=${CAPTURE}")
 fi
 case "$MODE" in
@@ -145,7 +163,7 @@ case "$MODE" in
     bios)
         qemu_args+=(-boot d)
         ;;
-    uefi | uefi-nopit | uefi-noiommu | uefi-nointremap)
+    uefi | uefi-nopit | uefi-many-pci | uefi-noiommu | uefi-nointremap)
         ovmf=""
         for cand in \
             /usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -168,7 +186,7 @@ case "$MODE" in
         qemu_args+=(-drive "if=pflash,unit=0,format=raw,file=${ovmf},readonly=on")
         ;;
     *)
-        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-noiommu|uefi-nointremap>" >&2
+        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-noiommu|uefi-nointremap>" >&2
         exit 2
         ;;
 esac
@@ -205,6 +223,13 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
             echo "boot-test[$MODE]: FAIL - the boot logged unexpected warnings:" >&2
             echo "$unexpected" >&2
             exit 1
+        fi
+        if [[ "$MODE" == uefi-many-pci ]]; then
+            count=$(grep -cE '^\[INFO\] console\[2\]: devmgr: 00:0[4-7]\.[0-7] ' "$LOG" || true)
+            if [[ "$count" != 32 ]]; then
+                echo "boot-test[$MODE]: FAIL - expected 32 test functions, saw $count" >&2
+                exit 1
+            fi
         fi
         if [[ "$MODE" != uefi-nopit ]]; then
             # The second sector, from outside the machine.
