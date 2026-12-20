@@ -71,7 +71,9 @@ group addresses and the requesting card's own MAC.
 
 The [boot tests](../../scripts/boot-test.sh) require `root: ARP parser isolated`
 when the test card is in use and reject it when the card is missing or
-cannot be claimed. A [host-side check](../../scripts/check-boot-arp.py)
+cannot be claimed. A [different MAC address](../development-environment.md#boot-regression-tests)
+must also leave the parser stopped and the capture empty even with the
+driver running. A [host-side check](../../scripts/check-boot-arp.py)
 compares the reported gateway MAC with the reply captured outside the guest.
 
 ## Consequences

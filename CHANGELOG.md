@@ -45,6 +45,9 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- A QEMU boot test verifies that a working card with a different MAC
+  address stays silent. The test checks the reported address, parser
+  startup and the host packet capture (#21).
 - A separate [ARP parser](docs/adr/0033-arp-parser-server.md) checks the
   gateway reply in user space. Root gives it a read-only copy of the first
   42 bytes and keeps the network driver endpoint (#21).

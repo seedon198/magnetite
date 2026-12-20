@@ -174,6 +174,9 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
         run: ./scripts/boot-test.sh "${MODE%-release}"
+      - name: Check that a different NIC address leaves the network quiet
+        if: matrix.mode == 'uefi'
+        run: ./scripts/boot-test.sh uefi-other-mac
       - name: Boot with cargo xtask run
         if: matrix.mode == 'xtask'
         run: python3 scripts/xtask-run-test.py

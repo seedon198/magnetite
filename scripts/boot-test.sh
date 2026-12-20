@@ -31,12 +31,12 @@
 # its second sector, which is checked in the image file; where they are not,
 # the image must be untouched (ADR 0031).
 #
-# The same modes attach a virtio network card on QEMU's user network. Where
-# devices are confined, the root server must get an answer to an ARP request
-# through the driver, and a capture taken outside the machine must show both;
-# where they are not, the capture must show neither (ADR 0032).
+# The same modes attach a virtio network card on QEMU's user network. Only
+# a confined card with the test MAC should trigger the gateway check (ADR
+# 0032). In `uefi-other-mac` the driver must report the alternate address
+# and the packet capture must stay empty.
 #
-# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-noiommu|uefi-nointremap>
+# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-other-mac|uefi-noiommu|uefi-nointremap>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -130,9 +130,16 @@ if [[ "$MODE" != uefi-nopit ]]; then
     dd if=/dev/zero of="$DISK" bs=512 seek=64 count=0 2>/dev/null
     qemu_args+=(-drive "if=none,id=disk0,format=raw,file=${DISK}"
         -device virtio-blk-pci,drive=disk0,addr="$disk_slot",disable-legacy=on,iommu_platform=on)
+    mac=52:54:00:4d:41:47
+    netdev=user,id=net0
+    if [[ "$MODE" == uefi-other-mac ]]; then
+        mac=52:54:00:4d:41:48
+        # Keep QEMU's unsolicited IPv6 router advertisements out of this capture.
+        netdev+=,ipv6=off
+    fi
     # No option ROM: firmware need not boot from it.
-    qemu_args+=(-netdev user,id=net0
-        -device virtio-net-pci,netdev=net0,addr="$net_slot",mac=52:54:00:4d:41:47,disable-legacy=on,iommu_platform=on,romfile=
+    qemu_args+=(-netdev "$netdev"
+        -device virtio-net-pci,netdev=net0,addr="$net_slot",mac="$mac",disable-legacy=on,iommu_platform=on,romfile=
         -object "filter-dump,id=dump0,netdev=net0,file=${CAPTURE}")
 fi
 case "$MODE" in
@@ -151,12 +158,20 @@ case "$MODE" in
         ;;
     *)
         WRITTEN=written-by-root
-        MARKERS+=(
-            '^\[INFO\] console\[2\]: root: the disk reads and writes'
-            '^\[INFO\] console\[2\]: root: ARP parser isolated'
-            '^\[INFO\] console\[2\]: root: the network answered'
-        )
-        ARPS='exchange'
+        MARKERS+=('^\[INFO\] console\[2\]: root: the disk reads and writes')
+        if [[ "$MODE" == uefi-other-mac ]]; then
+            MARKERS+=(
+                '^\[INFO\] pci: claimed 00:05\.0'
+                "^\[INFO\] console\[2\]: root: the card's address is \[52, 54, 00, 4d, 41, 48\]"
+            )
+            ARPS='silent'
+        else
+            MARKERS+=(
+                '^\[INFO\] console\[2\]: root: ARP parser isolated'
+                '^\[INFO\] console\[2\]: root: the network answered'
+            )
+            ARPS='exchange'
+        fi
         ;;
 esac
 
@@ -164,7 +179,7 @@ case "$MODE" in
     bios)
         qemu_args+=(-boot d)
         ;;
-    uefi | uefi-nopit | uefi-many-pci | uefi-noiommu | uefi-nointremap)
+    uefi | uefi-nopit | uefi-many-pci | uefi-other-mac | uefi-noiommu | uefi-nointremap)
         ovmf=""
         for cand in \
             /usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -187,7 +202,7 @@ case "$MODE" in
         qemu_args+=(-drive "if=pflash,unit=0,format=raw,file=${ovmf},readonly=on")
         ;;
     *)
-        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-noiommu|uefi-nointremap>" >&2
+        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-other-mac|uefi-noiommu|uefi-nointremap>" >&2
         exit 2
         ;;
 esac
@@ -240,8 +255,8 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
                 exit 1
             fi
         fi
-        if [[ "$ARPS" != exchange ]] && grep -Fq 'console[2]: root: ARP parser isolated' "$LOG"; then
-            echo "boot-test[$MODE]: FAIL - parser started without the test card" >&2
+        if [[ "$ARPS" != exchange ]] && grep -aqE '^\[INFO\] console\[2\]: root: (ARP parser isolated|the network answered|gateway MAC)' "$LOG"; then
+            echo "boot-test[$MODE]: FAIL - unexpected gateway check without the test card" >&2
             exit 1
         fi
         if [[ -n "$ARPS" ]]; then
