@@ -131,12 +131,20 @@ It verifies both drivers by inspecting the disk and a packet capture from
 the host. A successful gateway check requires `root: ARP parser isolated`.
 This means the worker found no extra capabilities, the kernel refused a
 writable mapping and the parser ignored a request presented as a reply.
-Modes without a usable card must omit this marker. The no-PIT test exercises
-startup without a calibrated timer.
+Modes without the test card must omit this marker. The no-PIT test
+exercises startup without a calibrated timer.
+
+The `uefi-other-mac` test changes the last byte of the MAC address from
+`47` to `48`. Root must claim the card and log the new address without starting
+the [gateway check](architecture/overview.md#checking-the-gateway-in-qemu).
+This mode disables IPv6 on QEMU's user network to avoid
+unsolicited router advertisements. The capture must have a valid Ethernet
+pcap header and zero frames.
 
 ```sh
 cargo xtask iso
 scripts/boot-test.sh uefi-many-pci
+scripts/boot-test.sh uefi-other-mac
 scripts/boot-test.sh uefi-nopit
 ```
 

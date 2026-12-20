@@ -13,7 +13,10 @@ REQUEST = b"\xff" * 6 + CARD + HEADER + b"\0\1" + CARD + LOCAL + bytes(6) + GATE
 def frames(data):
     """Read classic Ethernet pcap records from QEMU's filter-dump."""
     order = {b"\xd4\xc3\xb2\xa1": "<", b"\xa1\xb2\xc3\xd4": ">"}.get(data[:4])
-    if not order or len(data) < 24 or struct.unpack_from(order + "I", data, 20)[0] != 1:
+    if not order or len(data) < 24:
+        sys.exit("boot-test: missing or invalid Ethernet capture header")
+    major, minor, snaplen, link = struct.unpack_from(order + "HH8xII", data, 4)
+    if (major, minor) != (2, 4) or snaplen < 14 or link != 1:
         sys.exit("boot-test: missing or invalid Ethernet capture header")
     at = 24
     while at < len(data):
@@ -21,21 +24,23 @@ def frames(data):
             sys.exit("boot-test: truncated capture record")
         length, original = struct.unpack_from(order + "II", data, at + 8)
         at += 16
-        if length != original or length < 14 or at + length > len(data):
+        if length != original or not 14 <= length <= snaplen or at + length > len(data):
             sys.exit("boot-test: incomplete Ethernet frame")
         yield data[at:at + length]
         at += length
 
 
-def check(capture, serial, expect_exchange):
+def check(capture, serial, expected):
     requested = False
     answered = False
     for frame in frames(capture):
+        if expected == "silent":
+            sys.exit("boot-test: unexpected Ethernet traffic on the non-test interface")
         if frame[12:14] != b"\x08\x06":
             continue
         if CARD not in (frame[:6], frame[6:12]) and LOCAL not in (frame[28:32], frame[38:42]):
             continue
-        if not expect_exchange:
+        if expected == "none":
             sys.exit("boot-test: unexpected ARP traffic for the test interface")
         if frame.startswith(REQUEST):
             requested = True
@@ -46,12 +51,12 @@ def check(capture, serial, expect_exchange):
             mac = ", ".join(f"{byte:02x}" for byte in sender)
             if f"[INFO] console[2]: root: gateway MAC [{mac}]" in serial:
                 answered = True
-    if expect_exchange and not (requested and answered):
+    if expected == "exchange" and not (requested and answered):
         sys.exit("boot-test: missing ARP request or no reply matching the reported gateway MAC")
 
 
 if __name__ == "__main__":
     capture, log, expected = sys.argv[1:]
-    if expected not in ("exchange", "none"):
-        sys.exit("usage: check-boot-arp.py <capture> <serial log> <exchange|none>")
-    check(Path(capture).read_bytes(), Path(log).read_text(errors="replace").splitlines(), expected == "exchange")
+    if expected not in ("exchange", "none", "silent"):
+        sys.exit("usage: check-boot-arp.py <capture> <serial log> <exchange|none|silent>")
+    check(Path(capture).read_bytes(), Path(log).read_text(errors="replace").splitlines(), expected)
