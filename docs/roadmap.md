@@ -119,6 +119,25 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 - [ ] **Sandboxed** network stack (Ethernet/ARP/IPv4/IPv6/TCP/UDP) in a server
 - [ ] **Raw packet / promiscuous-mode** capability for offensive tooling
 
+### M6 integration and next steps
+
+- [x] Start drivers even when their devices fall beyond the first 32 PCI
+  functions (#205). Keep a [crowded PCI bus](development-environment.md#boot-regression-tests)
+  in CI and check the disk contents and network response.
+- [x] Check root readiness against the [timer](architecture/scheduling.md#root-server-readiness)
+  when available and test the cooperative fallback (#204).
+- [x] Boot the developer command headlessly in CI, including KVM when
+  available (#212).
+- [ ] Agree how to deliver device interrupts (#211). Before switching a
+  driver from polling, test that an interrupt reaches only its owner and
+  that revocation stops delivery.
+- [ ] Define the network server's IPC contract. Start with a host-tested
+  Ethernet and ARP parser and reproduce the existing gateway check through
+  the server before adding IP.
+- [ ] Review device isolation (#208) before moving beyond QEMU. Document the
+  firmware assumptions and verify that unsupported configurations refuse
+  device access.
+
 ## M7: Security runtime & native tools
 
 **Status: planned.**

@@ -130,7 +130,8 @@ jobs:
       matrix:
         # `uefi-release` boots the release-profile kernel (#141): optimizer-only
         # bugs, such as asm register allocation, show up only there.
-        mode: [bios, uefi, uefi-nopit, uefi-release, uefi-noiommu, uefi-nointremap]
+        # `xtask` exercises the devices and arguments shipped by the CLI (#212).
+        mode: [bios, uefi, uefi-nopit, uefi-release, uefi-noiommu, uefi-nointremap, uefi-many-pci, xtask]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -143,13 +144,30 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 xorriso ovmf
       - name: Build ISO
+        if: matrix.mode != 'xtask'
         env:
           KERNEL_PROFILE: ${{ endsWith(matrix.mode, '-release') && 'release' || 'dev' }}
         run: cargo xtask iso
       - name: Boot test
+        if: matrix.mode != 'xtask'
         env:
           MODE: ${{ matrix.mode }}
         run: ./scripts/boot-test.sh "${MODE%-release}"
+      - name: Boot with cargo xtask run
+        if: matrix.mode == 'xtask'
+        run: python3 scripts/xtask-run-test.py
+      - name: Boot with cargo xtask run --kvm when available
+        if: matrix.mode == 'xtask'
+        run: |
+          if [[ ! -c /dev/kvm ]]; then
+            echo "::notice::Runner has no /dev/kvm. Skipping the accelerated boot."
+            exit 0
+          fi
+          if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+            sudo apt-get install -y --no-install-recommends acl
+            sudo setfacl -m "u:$(id -u):rw" /dev/kvm
+          fi
+          python3 scripts/xtask-run-test.py --kvm
       - name: Upload serial log
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

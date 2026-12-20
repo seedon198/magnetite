@@ -93,5 +93,19 @@ resumed (from the trap frame, or on return from its own `switch_to` caller).
 - User threads block inside syscalls and come back on their own stacks, are
   preempted in ring 3, keep their own SSE registers across switches, and every
   frame they used comes back when they are reaped.
-- A boot-time wait for a task gives up after a bounded number of yields and
-  panics with the task's name, rather than hanging (#136).
+- Short-lived boot tests have a yield limit while waiting for exit (#136).
+  The persistent root server has a separate readiness check (#204).
+
+## Root server readiness
+
+The kernel yields while the root server starts its drivers. It checks for
+an early exit and a readiness report before testing the timeout on each
+turn. With a calibrated LAPIC, the first poll after 10 seconds (1,000 ticks
+at 100 Hz) fails if the report is still missing. A driver can yield while
+polling a device without spending a fixed number of attempts.
+
+Without timer calibration the kernel can still detect an exit or a stall
+where only the boot thread can run. A peer that stays runnable forever
+can still delay boot indefinitely. The QEMU test has an independent host
+timeout for that case. This check covers startup only. It adds no timeout
+to ordinary IPC calls.

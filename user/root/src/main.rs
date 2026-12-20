@@ -104,8 +104,11 @@ const PATIENCE: u32 = 10_000;
 /// Where a frame is filled before a server gets it: under the same page table
 /// as this image.
 const FILL_AT: u64 = 0x5f_f000;
-/// Each server's memory.
-const BUDGET: u64 = 64 * 1024;
+/// The device manager uses 17 pages including its image, stacks, tables
+/// and kernel objects. Leave three pages for growth, as in the boot checks.
+const DEVMGR_BUDGET: u64 = 80 * 1024;
+/// The serial driver's memory.
+const SERIAL_BUDGET: u64 = 64 * 1024;
 /// A virtio driver's, which also pays for its claim and its own memory.
 const VIRTIO_BUDGET: u64 = 128 * 1024;
 
@@ -183,7 +186,7 @@ fn launch(
 
 fn device_manager(slots: &mut Slots) -> Result<(), SysError> {
     let layout = DEVICE_MANAGER.layout;
-    prepare(DEVICE_MANAGER, BUDGET)?;
+    prepare(DEVICE_MANAGER, DEVMGR_BUDGET)?;
     let found = launch(
         DEVICE_MANAGER,
         slots,
@@ -194,6 +197,12 @@ fn device_manager(slots: &mut Slots) -> Result<(), SysError> {
             (layout.cnode, 6, Rights::WRITE),
         ],
     )?;
+    // An empty or failed scan signals UNAVAILABLE and exits. Calling its
+    // endpoint then would leave us waiting for a server that is gone.
+    if !(1..=pci::MAX_FUNCTIONS).contains(&found) {
+        say(format_args!("root: PCI inventory unavailable"));
+        return Err(SysError::InvalidSyscall);
+    }
     // Ask it for the first function, to see that it answers.
     let info = MessageInfo::new(0, 1, 0);
     let reply = sys::call(DEVICE_MANAGER.requests, info, [0; 4], sys::NO_SLOT)?;
@@ -207,7 +216,7 @@ fn device_manager(slots: &mut Slots) -> Result<(), SysError> {
 
 fn serial_driver(slots: &mut Slots) -> Result<(), SysError> {
     let ports = [(sys::COM2, 4, Rights::READ | Rights::WRITE)];
-    prepare(SERIAL_DRIVER, BUDGET)?;
+    prepare(SERIAL_DRIVER, SERIAL_BUDGET)?;
     // 1 when it is ready, 2 if the machine has no COM2.
     match launch(SERIAL_DRIVER, slots, SERIAL, &ports)? {
         1 => {}
@@ -234,14 +243,21 @@ fn serial_driver(slots: &mut Slots) -> Result<(), SysError> {
 /// The first virtio device with `device_id` on bus 0, as the device manager
 /// knows it: its function number there.
 fn find(device_id: u16) -> Result<Option<u64>, SysError> {
-    for i in 0.. {
+    // Only bus 0 can be claimed. Even a full bus has 32 devices with
+    // eight functions each. Bound the calls even for a bad server reply.
+    for i in 0..32 * 8 {
         let info = MessageInfo::new(0, 1, 0);
         let mr = [i, 0, 0, 0];
         let reply = sys::call(DEVICE_MANAGER.requests, info, mr, sys::NO_SLOT)?;
-        let Some(f) = pci::Function::from_words(reply.mr) else {
+        if reply.mr == [0; 4] {
             break;
-        };
-        if f.bus == 0 && f.vendor == VIRTIO_VENDOR && f.device_id == device_id {
+        }
+        let f = pci::Function::from_words(reply.mr).ok_or(SysError::InvalidSyscall)?;
+        // Later buses cannot be claimed, and the list is in bus order.
+        if f.bus != 0 {
+            break;
+        }
+        if f.vendor == VIRTIO_VENDOR && f.device_id == device_id {
             return Ok(Some(u64::from(f.device) << 3 | u64::from(f.function)));
         }
     }
@@ -415,18 +431,17 @@ fn use_disk() -> Result<(), SysError> {
     Ok(())
 }
 
-fn main() -> ! {
+fn start_servers() -> Result<(), SysError> {
     let mut slots = Slots::new(FREE, sys::ROOT_SLOTS);
-    let devices = device_manager(&mut slots);
-    let serial = serial_driver(&mut slots);
-    let disk = disk_driver(&mut slots);
-    let net = net_driver(&mut slots);
-    match devices
-        .and(serial)
-        .and(disk)
-        .and(net)
-        .and(retype(ObjectKind::Notification, FOREVER))
-    {
+    device_manager(&mut slots)?;
+    serial_driver(&mut slots)?;
+    disk_driver(&mut slots)?;
+    net_driver(&mut slots)?;
+    retype(ObjectKind::Notification, FOREVER)
+}
+
+fn main() -> ! {
+    match start_servers() {
         Ok(()) => say(format_args!("root: servers running")),
         Err(e) => {
             say(format_args!("root: could not start the servers: {e:?}"));

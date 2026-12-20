@@ -21,7 +21,7 @@ use elf::ElfError;
 use hal::frame::PhysFrame;
 use hal::paging::{AddressSpace, Flags, PAGE};
 use hal::syscall::UserEntry;
-use sched::ThreadId;
+use sched::{Readiness, ThreadId};
 
 use crate::thread::{self, CONTEXTS};
 use crate::{boot, console, cspace, KERNEL_SPACE, SCHED};
@@ -41,8 +41,9 @@ const CONSOLE: ThreadId = ThreadId(12);
 const ROOT: ThreadId = ThreadId(14);
 const ROOT_STACK_SLOT: usize = 7;
 
-/// Yields the kernel gives the root server to report.
-const SERVING_WAIT_YIELDS: u32 = 100_000;
+/// Time for drivers to start, however often they yield while polling.
+const SERVING_TIMEOUT_SECS: u64 = 10;
+const SERVING_TIMEOUT_TICKS: u64 = SERVING_TIMEOUT_SECS * crate::TIMER_HZ as u64;
 
 /// Slots in the root task's CNode, and its Untyped memory in frames (512 KiB).
 const ROOT_SLOTS: usize = 128;
@@ -415,7 +416,7 @@ fn free_frames() -> usize {
 /// A missing or malformed module is logged and skipped, and the kernel boots
 /// on without it (ADR 0019 decision 1); CI's boot test still fails, since it
 /// requires the root task's success line.
-pub fn demo(boot_info: &BootInfo) {
+pub fn demo(boot_info: &BootInfo, preemptive: bool) {
     match boot_info.module("fault").map(boot::module_bytes) {
         Some(fault) => fault_demo(fault),
         None => crate::warn!("task: no fault module; skipped"),
@@ -426,7 +427,7 @@ pub fn demo(boot_info: &BootInfo) {
         None => crate::warn!("task: no checks module; skipped"),
     }
     match boot_info.module("root").map(boot::module_bytes) {
-        Some(root) => start_root(console, root),
+        Some(root) => start_root(console, root, preemptive),
         None => crate::warn!("task: no root module; skipped"),
     }
 }
@@ -509,22 +510,38 @@ extern "C" fn holder() -> ! {
 
 /// The root server (ADR 0027): given what the checks task was given, with
 /// fresh memory, and left running. Wait until it reports its servers.
-fn start_root(console: SlotRef, image: &[u8]) {
+fn start_root(console: SlotRef, image: &[u8], preemptive: bool) {
     // It never exits, so what it was built from is never reclaimed.
     if let Err(e) = bootstrap(ROOT, console, console::ROOT_BADGE, image) {
         crate::warn!("task: root module refused ({e:?}); skipped");
         return;
     }
-    for _ in 0..SERVING_WAIT_YIELDS {
-        if console::SERVING.load(Ordering::Acquire) || thread::has_exited(ROOT) {
-            break;
+    let start = preemptive.then(|| crate::TICKS.load(Ordering::Relaxed));
+    loop {
+        // The scheduler lock masks interrupts on this CPU. Sample the clock,
+        // readiness, exit and run queue together, then unlock before yielding.
+        let status = {
+            let sched = SCHED.lock();
+            let remaining = start.map(|start| {
+                let elapsed = crate::TICKS.load(Ordering::Relaxed).wrapping_sub(start);
+                SERVING_TIMEOUT_TICKS.saturating_sub(elapsed)
+            });
+            sched.readiness(
+                console::SERVING.load(Ordering::Acquire),
+                thread::has_exited(ROOT),
+                remaining,
+            )
+        };
+        match status {
+            Readiness::Pending => crate::yield_now(),
+            Readiness::Ready => break,
+            Readiness::Exited => panic!("task: the root server exited during startup"),
+            Readiness::TimedOut => {
+                panic!("task: the root server did not report within {SERVING_TIMEOUT_SECS} seconds")
+            }
+            Readiness::Stalled => panic!("task: root server startup stalled, no runnable peers"),
         }
-        crate::yield_now();
     }
-    assert!(
-        console::SERVING.load(Ordering::Acquire) && !thread::has_exited(ROOT),
-        "task: the root server did not report its servers running"
-    );
     crate::info!("task: the root server is running");
 }
 

@@ -10,6 +10,8 @@ only needed for occasional validation and for USB-boot testing.
 - [macOS (Apple Silicon and Intel)](#macos-apple-silicon-and-intel)
 - [Linux](#linux)
 - [Windows (WSL2)](#windows-wsl2)
+- [Running](#running)
+- [Boot regression tests](#boot-regression-tests)
 - [Debugging](#debugging)
 - [Testing on real hardware](#testing-on-real-hardware)
 - [Troubleshooting](#troubleshooting)
@@ -85,6 +87,32 @@ cargo xtask run                 # UEFI boot (recommended)
 cargo xtask run --bios          # SeaBIOS boot (flaky on QEMU/macOS; fine on Linux)
 cargo xtask run --kvm           # enable KVM (Linux x86-64 hosts)
 cargo xtask run -- -d int,cpu_reset   # pass extra flags through to QEMU
+```
+
+## Boot regression tests
+
+The CLI smoke test builds an ISO and runs the actual developer command
+headlessly. It checks device confinement, disk I/O, the network response,
+root startup and the kernel readiness line. Python 3 controls the timeout
+and stops QEMU. The log is in `build/serial-xtask.log`, or
+`build/serial-xtask-kvm.log` for KVM. The default timeout includes the
+build and can be changed with `BOOT_TEST_TIMEOUT` in seconds.
+
+```sh
+python3 scripts/xtask-run-test.py
+python3 scripts/xtask-run-test.py --kvm  # Linux x86-64 with access to /dev/kvm
+```
+
+For the kernel boot matrix, build the ISO once. Each mode creates its own
+serial logs and test media under `build/`. The crowded bus test adds four
+multifunction devices with eight functions each before the virtio devices.
+It verifies both drivers by inspecting the disk and a packet capture from
+the host. The no-PIT test exercises startup without a calibrated timer.
+
+```sh
+cargo xtask iso
+scripts/boot-test.sh uefi-many-pci
+scripts/boot-test.sh uefi-nopit
 ```
 
 ## Debugging

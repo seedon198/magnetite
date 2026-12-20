@@ -7,7 +7,9 @@
 //! the PCI functions, reading configuration space one page at a time, signals
 //! how many it found, then serves them: a request's first word is a function's
 //! number, and the reply is [`pci::Function::to_words`], or zeros past the
-//! last. When its endpoint is taken away it signals 0x100 and exits.
+//! last. An empty or failed scan signals [`pci::UNAVAILABLE`] and exits.
+//! A failed lookup sets the reply's first word to the same value. When its
+//! endpoint is taken away it signals 0x100 and exits.
 
 use core::fmt::{self, Write};
 
@@ -25,8 +27,6 @@ const CNODE: u64 = 6;
 const PAGE_CAP: u64 = 7;
 /// Where it maps that page: under the same page table as its image.
 const WINDOW: u64 = 0x5f_f000;
-/// Functions it remembers to answer for.
-const KEPT: usize = 32;
 
 /// Configuration space, through the region capability.
 struct Ecam;
@@ -41,19 +41,19 @@ impl pci::Config for Ecam {
             other => other?,
         };
         let read = u64::from(sys::Rights::READ.bits());
-        sys::invoke(
+        let mapped = sys::invoke(
             SPACE,
             label::ADDRESS_SPACE_MAP_FRAME,
             &[PAGE_CAP, WINDOW, read],
-        )?;
-        let header = pci::Header {
+        );
+        let header = mapped.map(|_| pci::Header {
             ids: sys::read_device(WINDOW),
             class: sys::read_device(WINDOW + 8),
             kind: sys::read_device(WINDOW + 12),
-        };
-        // Deleting the capability unmaps the page.
+        });
+        // Unmap the page and free the slot even if mapping failed.
         sys::invoke(CNODE, label::CNODE_DELETE, &[PAGE_CAP])?;
-        Ok(Some(header))
+        header.map(Some)
     }
 }
 
@@ -83,31 +83,38 @@ fn say(args: fmt::Arguments) {
 }
 
 fn main() -> ! {
-    let mut functions = [None; KEPT];
-    let mut next = 0;
-    let found = pci::scan(&mut Ecam, |f| {
-        if let Some(at) = functions.get_mut(next) {
-            *at = Some(f);
-            next += 1;
-        }
+    let signal = |bits| sys::invoke(DONE, label::NOTIFICATION_SIGNAL, &[bits]);
+    let found = pci::Inventory::scan(&mut Ecam, |f| {
         say(format_args!(
             "devmgr: {:02x}:{:02x}.{} {:04x}:{:04x} class {:02x}.{:02x}",
             f.bus, f.device, f.function, f.vendor, f.device_id, f.class, f.subclass
         ));
     });
-    let count = match found {
-        Ok(n) => u64::from(n),
+    let functions = match found {
+        Ok(index) if index.count() > 0 => index,
+        Ok(_) => {
+            say(format_args!("devmgr: no PCI functions"));
+            let _ = signal(pci::UNAVAILABLE);
+            sys::exit()
+        }
         Err(e) => {
             say(format_args!("devmgr: scan failed: {e:?}"));
-            0
+            let _ = signal(pci::UNAVAILABLE);
+            sys::exit()
         }
     };
-    let signal = |bits| sys::invoke(DONE, label::NOTIFICATION_SIGNAL, &[bits]);
+    let count = u64::from(functions.count());
     let _ = signal(count);
     let why = serve(&mut Port(REQUESTS), |request| {
-        let asked = usize::try_from(request.mr[0]).ok();
-        let function = asked.and_then(|i| functions.get(i).copied().flatten());
-        Reply::words(function.map_or([0; 4], pci::Function::to_words))
+        let asked = request.mr[0];
+        match functions.get(&mut Ecam, asked) {
+            Ok(Some(f)) => Reply::words(f.to_words()),
+            Ok(None) if asked >= count => Reply::words([0; 4]),
+            _ => {
+                say(format_args!("devmgr: cannot read function {asked}"));
+                Reply::words([pci::UNAVAILABLE, 0, 0, 0])
+            }
+        }
     });
     if why == SysError::Revoked {
         let _ = signal(0x100);

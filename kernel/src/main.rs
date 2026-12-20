@@ -315,7 +315,7 @@ extern "C" fn kmain_guarded(_: u64) -> ! {
     user::demo(boot_info, preemptive);
 
     // The first user programs (#82, ADR 0019): loaded from boot modules.
-    task::demo(boot_info);
+    task::demo(boot_info, preemptive);
 
     // Exercise the trap path end to end: a breakpoint (#BP) is a recoverable
     // trap, so the handler prints a report and execution resumes here.

@@ -63,6 +63,20 @@ The [network driver](../adr/0032-virtio-net-server.md) keeps its shared page
 outside the device's DMA mappings. It copies frames between the shared page
 and private buffers so the client cannot change a frame in flight.
 
+## Looking up a PCI function
+
+The device manager reports a count and answers zero-based queries in
+bus, device and function order. It caches the first 32 functions and keeps
+a count for each bus. For later entries it reads just the selected bus
+again through the same read-only configuration window. The index fits in
+1 KiB even for 65,536 functions. The topology must stay fixed during use.
+
+A reply contains four zero words past the end of the list. A failed read
+of an expected entry returns `pci::UNAVAILABLE` in the first word instead.
+An empty or failed initial scan signals the same nonzero value so the
+caller wakes up. Root stops startup on an error. Its driver search ends
+at the first function outside bus 0, the only bus it can claim from.
+
 ## Device isolation and its limits
 
 The kernel initially [blocks DMA](../adr/0028-iommu-default-deny.md) and
