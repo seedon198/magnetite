@@ -21,6 +21,9 @@ All notable changes are documented here. The format follows
 
 ### Changed
 
+- CI runs every host library's unit tests under [Miri](docs/development-environment.md#host-tests-with-miri).
+  Two long loops use fewer iterations under the interpreter. The native
+  suite retains its full workload (#209).
 - CI checks the debug and release kernel images for the compiler's inline
   stack probes and rejects fixed stack allocations that skip a guard page.
 - Magnetite now uses the HexGuard Security mark style, colours and type in

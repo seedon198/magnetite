@@ -159,7 +159,8 @@ the capability core, self-hosting.
 
 - [x] No `unsafe` outside `hal`, the kernel's `boot` glue and `libs/sys/src/arch.rs` (CI: `scripts/check-unsafe.sh`); every `unsafe` block carries a `// SAFETY:` invariant (clippy `undocumented_unsafe_blocks`)
 - [x] `cargo clippy -D warnings`, `cargo deny`, `cargo audit` in CI
-- [ ] Miri on host-testable crates; fuzzing on all parsers
+- [x] Run the host libraries under [Miri](development-environment.md#host-tests-with-miri) in CI (#209)
+- [ ] Fuzzing on all parsers (#209)
 - [x] W^X, NX, KASLR, SMEP/SMAP, guard pages
 - [x] [Guarded boot thread stack and inline stack probes](architecture/memory-management.md#6-stack-guards-and-probes)
   with CI checks on debug and release kernels (#66, #210)

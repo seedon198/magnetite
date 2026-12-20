@@ -11,6 +11,7 @@ only needed for occasional validation and for USB-boot testing.
 - [Linux](#linux)
 - [Windows (WSL2)](#windows-wsl2)
 - [Running](#running)
+- [Host tests with Miri](#host-tests-with-miri)
 - [Boot regression tests](#boot-regression-tests)
 - [Debugging](#debugging)
 - [Testing on real hardware](#testing-on-real-hardware)
@@ -88,6 +89,26 @@ cargo xtask run --bios          # SeaBIOS boot (flaky on QEMU/macOS; fine on Lin
 cargo xtask run --kvm           # enable KVM (Linux x86-64 hosts)
 cargo xtask run -- -d int,cpu_reset   # pass extra flags through to QEMU
 ```
+
+## Host tests with Miri
+
+Run `cargo xtask test` for the full native suite. The separate Miri job
+interprets each default workspace library's unit tests to detect undefined
+behaviour. The bare-metal kernel, HAL and user programs run in QEMU.
+
+```sh
+rustup toolchain install nightly-2026-12-15 --profile minimal --component miri,rust-src --no-self-update
+cargo +nightly-2026-12-15 miri test --lib --locked
+```
+
+The `+` selects nightly for this command only. Miri prepares its sysroot
+on the first run. To check a single library, append `-p pci` or another
+package name.
+
+Miri runs every library test. Two loops use fewer iterations under the
+interpreter. The capability test checks two sequences of 64 operations
+and the virtio test polls its silent fake device eight times. Native tests
+keep all 200 sequences of 300 operations and the million-poll timeout.
 
 ## Boot regression tests
 

@@ -148,8 +148,9 @@ const NO_VECTOR: u32 = 0xffff;
 const IN: u32 = 0;
 const OUT: u32 = 1;
 
-/// Polls before the device is given up on.
-const PATIENCE: u32 = 1_000_000;
+/// Polls before the device is given up on. In the Miri unit tests the fake
+/// device answers immediately or stays silent, so a few retries test both paths.
+const PATIENCE: u32 = if cfg!(all(test, miri)) { 8 } else { 1_000_000 };
 const PAGE: u32 = 4096;
 
 /// Find the register blocks. `read` gives the 32-bit word at an offset into
