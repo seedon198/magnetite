@@ -107,7 +107,11 @@ For the kernel boot matrix, build the ISO once. Each mode creates its own
 serial logs and test media under `build/`. The crowded bus test adds four
 multifunction devices with eight functions each before the virtio devices.
 It verifies both drivers by inspecting the disk and a packet capture from
-the host. The no-PIT test exercises startup without a calibrated timer.
+the host. A successful gateway check requires `root: ARP parser isolated`.
+This means the worker found no extra capabilities, the kernel refused a
+writable mapping and the parser ignored a request presented as a reply.
+Modes without a usable card must omit this marker. The no-PIT test exercises
+startup without a calibrated timer.
 
 ```sh
 cargo xtask iso

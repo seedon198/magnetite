@@ -20,9 +20,9 @@ the invocation API).
 2. **Unforgeable handles.** A capability cannot be guessed or fabricated. It is
    a kernel-protected reference, named by an index into a per-task table; the
    object it points to and the rights it carries live in the kernel.
-3. **Explicit delegation.** Authority spreads only by a holder explicitly
-   sending a capability over IPC. Privilege flows are therefore visible and
-   can be audited.
+3. **Explicit delegation.** A holder can copy a capability into a CNode
+   it controls or transfer it over IPC with the required rights. These
+   grants can be audited.
 4. **Attenuation.** A capability can be *derived* into a weaker one (fewer
    rights, a sub-range), never a stronger one.
 5. **Small TCB.** Only the microkernel and `hal` are fully trusted. Everything
@@ -38,21 +38,24 @@ the invocation API).
 | `Thread` | a schedulable context | start, stop, set registers |
 | `Endpoint` | an IPC rendezvous | send, receive |
 | `Notification` | async signal | signal, wait |
-| `IrqHandler` | a hardware IRQ line | acknowledge, bind |
-| `IoPort` / `Mmio` | device I/O region | read, write (granted to driver servers) |
+| `IoPort` | a range of I/O ports | read, write |
+| `DeviceControl` | the authority to claim a PCI function | claim |
+| `PciDevice` | one claimed function | map registers and DMA buffers |
+| `DeviceFrame` | a page of device memory | map, read, write if allowed |
 
-Rights are bits on the capability; a driver gets an `Mmio` cap for *its*
-device's registers and nothing else.
+## How the network driver and parser are isolated
 
-## How a driver works (illustrative)
-
-1. The initial task (`root server`) is handed a small set of capabilities by
-   the kernel at boot (all `Untyped` memory, the IRQ control cap, etc.).
-2. To start the network driver, `root` carves out memory, creates an address
-   space and thread, and grants the driver **only**: its NIC's `Mmio` region,
-   the NIC's `IrqHandler`, and an `Endpoint` to talk to the net server.
-3. The driver cannot touch any other device, any other task's memory, or the
-   kernel. If it is exploited, the blast radius is that one `Mmio` region.
+1. Only root has [`DeviceControl`](../adr/0030-pci-device-capability.md).
+   The kernel refuses a claim unless DMA and device interrupts are confined.
+2. Root gives the [network driver](../adr/0032-virtio-net-server.md)
+   the claimed function, read-only configuration page and memory for its
+   buffers. The driver polls the card. Root alone calls its endpoint and
+   shares a page with it for Ethernet frames.
+3. The [ARP parser](../adr/0033-arp-parser-server.md) can signal readiness
+   and receive calls from root. It reads a separate copy of the header.
+   It has no frame or address-space capability to change the mapping and
+   no way to ask the driver to send a frame. Root checks the reply and
+   uses it only for the QEMU boot diagnostic.
 
 ## Mapping to offensive tooling
 

@@ -82,3 +82,67 @@ fn addresses_come_from_the_query() {
     answer[38..42].copy_from_slice(&query.local_ip);
     assert_eq!(query.reply(&answer), Some(GATEWAY));
 }
+
+#[test]
+fn ipc_encodes_each_address_low_byte_first() {
+    let words = [0x4741_4d00_5452, 0x4d02_000a, 0x0202_000a, 0];
+    assert_eq!(protocol::request(QUERY), words);
+    let query = protocol::decode_request(words).unwrap();
+    assert_eq!(query, QUERY);
+    let matched = protocol::reply(query.reply(&ANSWER));
+    assert_eq!(matched, [1, 0x0202_000a_5552, 0, 0]);
+    assert_eq!(protocol::decode_reply(QUERY, matched), Ok(Some(GATEWAY)));
+    let ignored = protocol::reply(query.reply(&QUESTION));
+    assert_eq!(ignored, [0; 4]);
+    assert_eq!(protocol::decode_reply(QUERY, ignored), Ok(None));
+}
+
+#[test]
+fn ipc_rejects_nonzero_request_padding() {
+    for (index, used) in [(0, 48), (1, 32), (2, 32), (3, 0)] {
+        for bit in used..64 {
+            let mut words = protocol::request(QUERY);
+            words[index] |= 1 << bit;
+            assert_eq!(
+                protocol::decode_request(words),
+                Err(protocol::InvalidMessage)
+            );
+        }
+    }
+}
+
+#[test]
+fn ipc_rejects_invalid_addresses_at_both_ends() {
+    for mac in [[0; 6], [0xff; 6], [1, 0, 0, 0, 0, 1]] {
+        let request = protocol::request(Query {
+            local_mac: mac,
+            ..QUERY
+        });
+        assert!(protocol::decode_request(request).is_err());
+        assert!(protocol::decode_reply(QUERY, protocol::reply(Some(mac))).is_err());
+    }
+    assert!(protocol::decode_reply(QUERY, protocol::reply(Some(QUERY.local_mac))).is_err());
+}
+
+#[test]
+fn ipc_keeps_malformed_replies_distinct_from_ignored_frames() {
+    let peer = protocol::reply(Some(GATEWAY))[1];
+    assert_eq!(protocol::MALFORMED, [2, 0, 0, 0]);
+    for words in [
+        protocol::MALFORMED,
+        [3, peer, 0, 0],
+        [u64::MAX, 0, 0, 0],
+        [0, peer, 0, 0],
+        [0, 0, 1, 0],
+        [0, 0, 0, 1],
+        [1, peer | (1 << 48), 0, 0],
+        [1, peer | (1 << 63), 0, 0],
+        [1, peer, 1, 0],
+        [1, peer, 0, 1],
+    ] {
+        assert_eq!(
+            protocol::decode_reply(QUERY, words),
+            Err(protocol::InvalidMessage)
+        );
+    }
+}

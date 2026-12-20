@@ -153,6 +153,7 @@ case "$MODE" in
         WRITTEN=written-by-root
         MARKERS+=(
             '^\[INFO\] console\[2\]: root: the disk reads and writes'
+            '^\[INFO\] console\[2\]: root: ARP parser isolated'
             '^\[INFO\] console\[2\]: root: the network answered'
         )
         ARPS='exchange'
@@ -238,6 +239,10 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
                 echo "boot-test[$MODE]: FAIL - the disk's second sector is '$sector', not '$WRITTEN'" >&2
                 exit 1
             fi
+        fi
+        if [[ "$ARPS" != exchange ]] && grep -Fq 'console[2]: root: ARP parser isolated' "$LOG"; then
+            echo "boot-test[$MODE]: FAIL - parser started without the test card" >&2
+            exit 1
         fi
         if [[ -n "$ARPS" ]]; then
             python3 -I scripts/check-boot-arp.py "$CAPTURE" "$LOG" "$ARPS"

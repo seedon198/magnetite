@@ -11,6 +11,7 @@ from pathlib import Path
 MARKERS = {
     b"[INFO] iommu: devices are confined",
     b"[INFO] console[2]: root: the disk reads and writes",
+    b"[INFO] console[2]: root: ARP parser isolated",
     b"[INFO] console[2]: root: the network answered",
     b"[INFO] console[2]: root: servers running",
 }

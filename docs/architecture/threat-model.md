@@ -102,11 +102,6 @@ pages ([ADR 0032](../adr/0032-virtio-net-server.md)). Whoever holds its
 endpoint can send any frame, with any source address, and sees every frame the
 card delivers; only the root server does.
 
-Root treats the [QEMU gateway reply](overview.md#checking-the-gateway-in-qemu)
-as untrusted input. ARP field checks establish that the reply matches the
-question. They cannot authenticate the sender. The result is used only
-for the boot check and grants no authority.
-
 On a machine with an Intel IOMMU, the kernel turns it on with nothing mapped,
 so no device can reach memory
 ([ADR 0028](../adr/0028-iommu-default-deny.md)). DMA is open until that point
@@ -117,6 +112,26 @@ the compatibility interrupt format rests on the VT-d specification; boot tests
 only exercise the remappable format. On a machine without interrupt remapping
 or without an IOMMU (or with only an AMD one), devices are not confined, and
 no capability that allows DMA may be given out.
+
+### ARP reply parser
+
+Root treats both the incoming Ethernet frame and the
+[parser's reply](../adr/0033-arp-parser-server.md#ipc-contract) as
+untrusted. It checks the driver-reported length before copying 42 bytes
+to a dedicated page outside the driver's mappings. The parser can read
+that page but cannot change it. Root waits for a reply before updating it.
+An untrusted driver could supply inconsistent bytes during the copy.
+
+The parser can signal readiness and answer calls on a private endpoint.
+It has no console, device, driver endpoint or mapping capabilities. At
+startup it checks that its other slots are empty. Root verifies that the
+capability used for the parser's mapping cannot grant write access.
+
+A compromised parser could still return a plausible address or stop
+replying. ARP cannot authenticate the sender, and synchronous calls have
+no timeout (#206). Root checks the response format and uses the result
+only for the [QEMU boot check](overview.md#checking-the-gateway-in-qemu).
+The address grants no authority.
 
 ## Out of scope (currently)
 

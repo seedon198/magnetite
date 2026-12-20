@@ -124,6 +124,15 @@ name = "uart"
 version = "0.0.1"
 
 [[package]]
+name = "user-arp"
+version = "0.0.1"
+dependencies = [
+ "arp",
+ "server",
+ "sys",
+]
+
+[[package]]
 name = "user-checks"
 version = "0.0.1"
 dependencies = [

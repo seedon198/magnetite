@@ -134,8 +134,11 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 - [x] Build and validate the QEMU [gateway exchange](architecture/overview.md#checking-the-gateway-in-qemu)
   in a host-tested Ethernet/IPv4 ARP library. Compare the result with an
   independent packet capture.
-- [ ] Define the network server's IPC contract and reproduce the gateway
-  check through the server before adding IP.
+- [x] Define the [ARP parser's IPC contract](adr/0033-arp-parser-server.md#ipc-contract)
+  and check the gateway reply in a separate server. Give it a read-only
+  snapshot and keep all network device access in the driver.
+- [ ] Define how the server will receive bounded IPv4 packets. Keep device
+  access separate and test length checks before adding IP services.
 - [ ] Review device isolation (#208) before moving beyond QEMU. Document the
   firmware assumptions and verify that unsupported configurations refuse
   device access.
