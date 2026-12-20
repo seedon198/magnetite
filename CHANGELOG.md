@@ -2,10 +2,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/banner-dark.svg">
-  <img src="docs/assets/brand/banner-light.svg" alt="Magnetite" width="420">
+  <img src="docs/assets/brand/banner-light.svg" alt="Magnetite by HexGuard Security" width="440">
 </picture>
 
-**A hardened, capability-based x86-64 microkernel, written from scratch in Rust.**
+**A hardened, capability-based x86-64 microkernel written in Rust.**
 
 </div>
 
@@ -18,6 +18,12 @@ All notable changes are documented here. The format follows
 [Semantic Versioning](https://semver.org/) (pre-1.0: anything may change).
 
 ## [Unreleased]
+
+### Changed
+
+- Magnetite now uses the HexGuard Security mark style, colours and type in
+  its documentation, diagrams, social preview and boot banner. The new
+  [asset guide](docs/assets/README.md) explains how to rebuild them.
 
 ### Fixed
 

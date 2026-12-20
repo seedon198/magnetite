@@ -1,16 +1,20 @@
 <div align="center">
 
-<img src="docs/assets/brand/glitch-logo.gif" alt="Magnetite: a television test card breaks into static and resolves into the Fe3O4 logo" width="480">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/banner-dark.svg">
+  <img src="docs/assets/brand/banner-light.svg" alt="Magnetite by HexGuard Security" width="440">
+</picture>
 
-**A hardened, capability-based x86-64 microkernel, written from scratch in Rust.**
+**A hardened, capability-based x86-64 microkernel written in Rust.**
 
-[![CI](https://github.com/seedon198/magnetite/actions/workflows/ci.yml/badge.svg)](https://github.com/seedon198/magnetite/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/seedon198/magnetite?include_prereleases&color=2f55c8)](https://github.com/seedon198/magnetite/releases)
-[![License: MIT](https://img.shields.io/badge/license-MIT-2f55c8)](LICENSE)
-![Rust: no_std](https://img.shields.io/badge/rust-no__std-b7410e)
-![Arch: x86--64](https://img.shields.io/badge/arch-x86--64-555555)
-![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-d6772b)
+[![CI](https://img.shields.io/github/actions/workflow/status/seedon198/magnetite/ci.yml?branch=main&label=CI&style=flat-square&labelColor=000000)](https://github.com/seedon198/magnetite/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/seedon198/magnetite?include_prereleases&style=flat-square&labelColor=000000&color=4D4840)](https://github.com/seedon198/magnetite/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-4D4840?style=flat-square&labelColor=000000)](LICENSE)
+![Rust: no_std](https://img.shields.io/badge/rust-no__std-4D4840?style=flat-square&labelColor=000000)
+![Arch: x86--64](https://img.shields.io/badge/arch-x86--64-4D4840?style=flat-square&labelColor=000000)
+![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-FF5A1F?style=flat-square&labelColor=000000)
 
+[HexGuard Security](https://github.com/HexGuard-Security) ·
 [Documentation](docs/README.md) ·
 [Architecture](docs/architecture/overview.md) ·
 [Roadmap](docs/roadmap.md) ·
@@ -48,11 +52,12 @@ From `cargo xtask run`:
 
 ## What it is
 
-Magnetite is a clean-slate **microkernel** for x86-64. It is a kernel, not a
-full operating system: the privileged core stays as small as possible, and
-everything else (drivers, the network stack, filesystems, and eventually the
-security tooling) is designed to run as isolated, least-privilege servers in
-user space. Two goals drive the design:
+Magnetite is an x86-64 **microkernel**. It keeps the privileged core small
+by running drivers in isolated user-space servers. Each server can use only
+the resources it receives. The planned network stack, filesystems and
+security tools will follow the same model.
+
+Two goals drive the design.
 
 1. **Hardened by construction.** Written in Rust, with **no `unsafe` code
    outside three small, audited places**: the hardware crate, the kernel's
@@ -238,6 +243,9 @@ Magnetite (Fe₃O₄) is black iron oxide: a relative of rust, a dense and hard
 iron ore, and lodestone, the natural magnet people first navigated by. A small,
 hard core that everything else is oriented around is what this kernel is
 trying to be.
+
+The [Magnetite mark and artwork](docs/assets/README.md) follow the
+[HexGuard Security design guidelines](https://github.com/HexGuard-Security/hexguard-brand).
 
 ## Contributing
 

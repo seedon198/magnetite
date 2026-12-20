@@ -19,3 +19,6 @@
 .idea/
 *.swp
 .DS_Store
+
+# Brand diagram generators
+__pycache__/

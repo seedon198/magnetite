@@ -136,7 +136,7 @@ the capability core, self-hosting.
 
 ## Hardening checklist (continuous)
 
-- [x] No `unsafe` outside `hal` and the kernel's `boot` glue (CI: `scripts/check-unsafe.sh`); every `unsafe` block carries a `// SAFETY:` invariant (clippy `undocumented_unsafe_blocks`)
+- [x] No `unsafe` outside `hal`, the kernel's `boot` glue and `libs/sys/src/arch.rs` (CI: `scripts/check-unsafe.sh`); every `unsafe` block carries a `// SAFETY:` invariant (clippy `undocumented_unsafe_blocks`)
 - [x] `cargo clippy -D warnings`, `cargo deny`, `cargo audit` in CI
 - [ ] Miri on host-testable crates; fuzzing on all parsers
 - [x] W^X, NX, KASLR, SMEP/SMAP, guard pages

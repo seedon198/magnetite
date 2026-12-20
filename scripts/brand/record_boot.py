@@ -3,10 +3,10 @@
 Boots build/kernel.iso, timestamps every serial line as it arrives, stops at
 "kernel: idling", and writes an asciicast v2 file. Firmware chatter before the
 boot banner is dropped. Lines are coloured like the other README images: the
-tile in the accent colour, summary keys dimmed, log tags green, amber or red.
+hexagon in Signal, summary keys dimmed, log tags green, amber or red.
 The file uses only ANSI indices; boot_gif.sh's agg theme maps them to the
 brand palette. Real timing is kept, but each pause is
-clamped so the recording stays short.
+clamped and the completed banner is held briefly for readability.
 
 Usage: record_boot.py <out.cast>
 """
@@ -48,7 +48,8 @@ deadline = time.monotonic() + 90
 for raw in qemu.stdout:
     line = ansi.sub("", raw.decode("utf-8", "replace")).rstrip()
     now = time.monotonic()
-    if t0 is None and line.strip().startswith(".---"):
+    # The top edge of the ASCII hexagon is a single run of hashes.
+    if t0 is None and re.fullmatch(r" +#+", line):
         t0 = now
     if t0 is not None and not noise.search(line):
         timed.append((now - t0, line))
@@ -61,9 +62,8 @@ if not timed or "kernel: idling" not in timed[-1][1]:
     sys.exit("record_boot: the boot did not reach `kernel: idling`")
 
 # ANSI indices; boot_gif.sh's agg theme maps them to the brand palette.
-FG, RED, GREEN, YELLOW, ACCENT, DIM, BRIGHT = "37", "31", "32", "33", "34", "90", "97"
+FG, RED, GREEN, YELLOW, ACCENT, DIM = "37", "31", "32", "33", "34", "90"
 TAG = {"[INFO]": GREEN, "[WARN]": YELLOW, "[ERROR]": RED}
-TILE_W = 30
 
 
 def paint(text, colour):
@@ -71,9 +71,10 @@ def paint(text, colour):
 
 
 def colour(l):
-    if l.startswith("  ") and l.strip()[:1] in ".|'":
-        right = l[TILE_W:]
-        return paint(l[:TILE_W], ACCENT) + paint(right, BRIGHT if right.strip()[:1] in "_|" else FG)
+    mark = re.match(r"^ +#[# ]*#", l)
+    if mark:
+        right = l[mark.end():]
+        return paint(mark.group(), ACCENT) + paint(right, DIM if "BY HEXGUARD" in right else FG)
     if re.match(r"  \w+ {2,}", l):
         return paint(l[:13], DIM) + paint(l[13:], FG)
     m = re.match(r"(\[\w+\]) (.*)", l)
@@ -84,7 +85,9 @@ def colour(l):
 
 cols = max(len(l) for _, l in timed) + 2
 events, t = [], 0.6
-prompt = "$ cargo xtask run"
+prompt = "$ KERNEL_PROFILE=release cargo xtask run" if any(
+    "release build" in line for _, line in timed
+) else "$ cargo xtask run"
 events.append([0.3, "o", "\x1b[?25l" + paint("$ ", DIM)])  # hide the cursor
 for ch in prompt[2:]:
     t += 0.06
@@ -97,6 +100,8 @@ for when, l in timed:
     t += min(max(when - prev, 0.025), 0.8)
     prev = when
     events.append([round(t, 3), "o", colour(l) + "\r\n"])
+    if l.startswith("  kaslr "):
+        t += 1.8
 events.append([round(t + 3.0, 3), "o", ""])  # hold the last frame
 
 header = {"version": 2, "width": cols, "height": 34,

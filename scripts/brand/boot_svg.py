@@ -1,120 +1,77 @@
-"""Draw the Magnetite boot sequence diagram. Usage: boot_svg.py <out.svg>
-
-Same palette and type as arch_svg.py. Each stage is a card; kmain's steps are
-listed in the order kmain runs them, tagged with the milestone that added them.
-"""
+"""Draw the boot sequence. Usage: boot_svg.py <out.svg>"""
 import sys
-from xml.sax.saxutils import escape
 
-W = 880
-SANS = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif"
-MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
-BG, PANEL, BOX, LINE, SOLID, FG, MUTED, ACCENT = (
-    "#0f1218", "#161b23", "#1d2330", "#3a4250", "#4a5568", "#e6e9ef", "#9198a1", "#7fa6e8")
+from diagram import BG, FG, LINE, MARGIN, MONO, MUTED, TOP, W, Diagram
 
-out = []
-
-
-def text(x, y, s, size=12, fill=FG, weight=400, anchor="start", font=SANS):
-    out.append(f'<text x="{x}" y="{y}" font-family="{font}" font-size="{size}" '
-               f'font-weight="{weight}" fill="{fill}" text-anchor="{anchor}">{escape(s)}</text>')
+chart = Diagram(
+    "Boot sequence",
+    "Firmware loads Limine. The kernel validates the handoff, initializes hardware and memory, "
+    "then starts scheduling and launches the root server. Each M label identifies a milestone.",
+)
 
 
-def rect(x, y, w, h, fill, stroke, dashed=False, rx=8):
-    dash = ' stroke-dasharray="5 4"' if dashed else ""
-    out.append(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{rx}" fill="{fill}" '
-               f'stroke="{stroke}" stroke-width="1.2"{dash}/>')
+def stage(y, title, location, lines):
+    height = 44 + 21 * len(lines)
+    chart.rect(MARGIN, y, W - 2 * MARGIN, height)
+    chart.text(44, y + 27, title, 15, FG, 600, font=MONO)
+    chart.text(W - 44, y + 27, location, 12, MUTED, 400, "end", MONO)
+    for i, line in enumerate(lines):
+        chart.text(44, y + 50 + 21 * i, line, 14, MUTED)
+    return y + height
 
 
-def arrow(y0, y1):
-    x = W / 2
-    out.append(f'<line x1="{x}" y1="{y0}" x2="{x}" y2="{y1 - 7}" stroke="{ACCENT}" stroke-width="1.6"/>')
-    out.append(f'<polygon points="{x - 5},{y1 - 8} {x + 5},{y1 - 8} {x},{y1}" fill="{ACCENT}"/>')
-
-
-def card(y, title, where, bullets, dashed=False):
-    h = 44 + 19 * len(bullets)
-    rect(24, y, W - 48, h, PANEL, LINE if dashed else SOLID, dashed)
-    text(44, y + 27, title, 14.5, MUTED if dashed else FG, 600)
-    text(W - 44, y + 27, where, 11, MUTED, 400, "end", MONO)
-    for i, b in enumerate(bullets):
-        text(56, y + 50 + 19 * i, "·", 13, ACCENT, 700)
-        text(68, y + 50 + 19 * i, b, 12, MUTED)
-    return y + h
-
-
-GAP = 34
-y = 24
-y = card(y, "Firmware", "UEFI or legacy BIOS", [
-    "loads Limine from the USB stick or ISO",
+y = stage(TOP, "Firmware", "UEFI or legacy BIOS", [
+    "Load Limine from the boot image.",
 ])
-arrow(y, y + GAP); y += GAP
-y = card(y, "Limine", "boot/limine.conf", [
-    "loads the kernel ELF (a PIE) at a randomized higher-half base: KASLR",
-    "enables long mode and 4-level paging, maps all RAM at the HHDM offset",
-    "answers the kernel's requests: memory map, HHDM, kernel address, framebuffer, bootloader, firmware",
+y = stage(chart.arrow(y), "Limine", "boot/limine.conf", [
+    "Load the kernel at a randomized higher-half address and prepare the user programs as boot modules.",
+    "Set up long mode, four-level paging and the higher-half direct map (HHDM).",
 ])
-arrow(y, y + GAP); y += GAP
-y = card(y, "_start", "kernel/src/boot/mod.rs", [
-    "checks the Limine base revision, halts if unsupported",
-    "copies every response into a bootloader-neutral BootInfo",
+y = stage(chart.arrow(y), "_start", "kernel/src/boot/mod.rs", [
+    "Check the Limine base revision. Halt if it is unsupported.",
+    "Copy the bootloader responses into BootInfo.",
 ])
-arrow(y, y + GAP); y += GAP
 
-# kmain: steps in run order, two columns, each tagged with its milestone.
+# Keep the two columns in execution order, including the switch to kmain_guarded.
 steps = [
-    ("M1", "serial and framebuffer log sinks"),
-    ("M4", "boot banner and system summary"),
-    ("M1", "GDT, TSS and IDT"),
-    ("M2", "require NX and SSE2; enable SMEP and SMAP"),
-    ("M2", "bitmap frame allocator"),
-    ("M2", "own page tables (PML4)"),
-    ("M2", "W^X and NX hardening, self-verified"),
-    ("M2", "stack guard pages, kernel heap"),
-    ("M2", "page-fault diagnostics"),
-    ("M6", "IOMMU: all device DMA and interrupts blocked"),
-    ("M3", "Untyped retype, CNode capability space"),
-    ("M3", "rights-checked capability invocation"),
-    ("M4", "threads, round-robin context switch"),
-    ("M4", "ring 3 entry and the syscall boundary"),
-    ("M4", "LAPIC timer: preemptive scheduling"),
-    ("M4", "synchronous IPC between kernel threads"),
+    ("M1", "Set up serial and framebuffer logging"),
+    ("M4", "Print the banner and system summary"),
+    ("M1", "Install the GDT, TSS and IDT"),
+    ("M2", "Check NX, SSE2, SMEP and SMAP"),
+    ("M4", "Initialize FPU and SSE state"),
+    ("M2", "Build the bitmap frame allocator"),
+    ("M2", "Install the kernel's page tables"),
+    ("M2", "Enforce and verify W^X and NX"),
+    ("M2", "Set up guard pages and the kernel heap"),
+    ("M2", "Register page fault diagnostics"),
+    ("M5", "Discover PCI configuration space"),
+    ("M6", "Block device DMA and interrupts via the IOMMU"),
+    ("M2", "Switch stacks and reclaim bootloader memory"),
+    ("M3", "Test retype and CNode capability spaces"),
+    ("M3", "Test rights checks on kernel objects"),
+    ("M4", "Start round-robin scheduling"),
+    ("M4", "Set up LAPIC timer preemption if available"),
+    ("M4", "Test synchronous IPC between kernel threads"),
+    ("M4", "Set up system calls and test ring 3 entry"),
+    ("M4", "Load tasks from the boot modules"),
 ]
+y = chart.arrow(y)
 rows = (len(steps) + 1) // 2
-h = 56 + 24 * rows + 30
-rect(24, y, W - 48, h, PANEL, SOLID)
-text(44, y + 27, "kmain(&BootInfo)", 14.5, FG, 600, font=MONO)
-text(W - 44, y + 27, "kernel/src/main.rs  ·  #![deny(unsafe_code)]", 11, MUTED, 400, "end", MONO)
-col_w = (W - 88) / 2
-for i, (m, s) in enumerate(steps):
+height = 54 + 26 * rows
+chart.rect(MARGIN, y, W - 2 * MARGIN, height)
+chart.text(44, y + 27, "kmain(&BootInfo) / kmain_guarded", 15, FG, 600, font=MONO)
+chart.text(W - 44, y + 27, "kernel/src/main.rs", 12, MUTED, 400, "end", MONO)
+for i, (milestone, step) in enumerate(steps):
     col, row = divmod(i, rows)
-    x = 44 + col * col_w
-    yy = y + 52 + 24 * row
-    text(x + 16, yy + 13.5, f"{i + 1}", 11, MUTED, 400, "end", MONO)
-    rect(x + 24, yy, 30, 18, BOX, SOLID, rx=9)
-    text(x + 39, yy + 13, m, 10.5, ACCENT, 600, "middle", MONO)
-    text(x + 64, yy + 13.5, s, 12, FG)
-text(44, y + h - 16, "ends with one ready: line listing every protection in force, then idles on the timer",
-     11.5, MUTED, 400, font=MONO)
-y += h
-arrow(y, y + GAP); y += GAP
-
-y = card(y, "Root server", "user space · M5", [
-    "holds only the capabilities it is granted",
-    "starts the device manager and the serial, disk and network drivers",
+    x = 44 + col * 404
+    top = y + 42 + row * 26
+    chart.text(x + 16, top + 14, f"{i + 1:02}", 12, MUTED, 400, "end", MONO)
+    chart.rect(x + 24, top, 30, 20, BG, LINE)
+    chart.text(x + 39, top + 14, milestone, 12, FG, 500, "middle", MONO)
+    chart.text(x + 64, top + 14, step, 13)
+y = stage(chart.arrow(y + height), "Root server", "User space / M5", [
+    "Start the device manager and serial, disk and network drivers with only the capabilities they need.",
 ])
-
-y += 18
-rect(24, y + 4, 26, 14, PANEL, SOLID, rx=3)
-text(58, y + 15, "runs today", 11.5, MUTED)
-rect(262, y + 3, 30, 16, BOX, SOLID, rx=8)
-text(277, y + 15, "M2", 10, ACCENT, 600, "middle", MONO)
-text(302, y + 15, "milestone that added the step", 11.5, MUTED)
-
-H = int(y + 34)
-svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" '
-       f'aria-label="Magnetite boot sequence: firmware, Limine, _start, kmain, root server">'
-       f'<title>Magnetite boot sequence</title><rect width="{W}" height="{H}" rx="12" fill="{BG}"/>'
-       + "".join(out) + "</svg>\n")
-open(sys.argv[1], "w").write(svg)
-print(W, H)
+chart.text(24, y + 32, "M = milestone", 12, MUTED, 500, font=MONO)
+chart.text(W - 24, y + 32, "After boot checks, the kernel logs its protections and idles.", 13, FG, 400, "end")
+chart.save(sys.argv[1], y + 36)
