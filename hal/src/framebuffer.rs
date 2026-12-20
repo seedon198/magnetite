@@ -57,7 +57,7 @@ pub fn init(info: FramebufferInfo) {
     if info.bpp != 32 {
         return;
     }
-    let fg = pack(&info, 0xAA, 0xAA, 0xAA);
+    let fg = pack(&info, 0xED, 0xE9, 0xE1);
     let bg = pack(&info, 0x00, 0x00, 0x00);
     let console = Console {
         cols: info.width / GLYPH_W,

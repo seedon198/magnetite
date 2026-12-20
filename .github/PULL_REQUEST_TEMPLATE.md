@@ -21,7 +21,7 @@ Closes #
 ## Checklist
 
 - [ ] Commits follow Conventional Commits (`type(scope): summary`), **no attribution/co-author trailers**
-- [ ] `unsafe` only in `hal`, each block with a `// SAFETY:` comment
+- [ ] `unsafe` only in `hal`, `kernel/src/boot` and `libs/sys/src/arch.rs`, each block with a `// SAFETY:` comment
 - [ ] Docs in `docs/` updated (or not needed)
 - [ ] Threat model updated (if security-relevant)
 - [ ] ADR added for significant design decisions (or not needed)

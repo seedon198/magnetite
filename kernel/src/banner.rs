@@ -10,24 +10,23 @@ use hal::cpuid::CpuInfo;
 
 use crate::log;
 
-/// The logo: the Fe3O4 element tile (molar mass, formula, name, and an
-/// octahedron, magnetite's crystal habit), as in `docs/assets/brand/`. Pure
-/// ASCII so it renders on the serial line and the framebuffer font alike.
-const TILE: [&str; 11] = [
-    r".--------------------------.",
-    r"| 231.53               /\  |",
-    r"|                     /__\ |",
-    r"|                     \  / |",
-    r"|  ___         ___     \/  |",
-    r"| | __| ___   / _ \        |",
-    r"| | _| / -_) | (_) |       |",
-    r"| |_|  \___|3 \___/ 4      |",
-    r"|                          |",
-    r"| magnetite                |",
-    r"'--------------------------'",
+/// The Magnetite M cut out of the HexGuard hexagon. Plain ASCII works on
+/// both the serial line and the framebuffer's bitmap font.
+const MARK: [&str; 11] = [
+    "     ##############",
+    "    ################",
+    "   ###   ######   ###",
+    "  ####    ####    ####",
+    " #####     ##     #####",
+    "######            ######",
+    " #####   ##  ##   #####",
+    "  ####   ######   ####",
+    "   ###   ######   ###",
+    "    ################",
+    "     ##############",
 ];
 
-/// The wordmark, in the FIGlet "small" style, set beside tile rows 1-4.
+/// The MAGNETITE wordmark, in the FIGlet "small" style.
 const WORDMARK: [&str; 4] = [
     r" __  __   _   ___ _  _ ___ _____ ___ _____ ___",
     r"|  \/  | /_\ / __| \| | __|_   _|_ _|_   _| __|",
@@ -41,21 +40,20 @@ pub const KERNEL_LINK_BASE: u64 = 0xffff_ffff_8000_0000;
 /// Print the banner and summary.
 pub fn print(boot_info: &BootInfo, cpu: &CpuInfo) {
     log::raw(format_args!(""));
-    for (i, tile) in TILE.iter().enumerate() {
+    for (i, mark) in MARK.iter().enumerate() {
         match i {
-            1..=4 => log::raw(format_args!("  {tile}   {}", WORDMARK[i - 1])),
-            6 => log::raw(format_args!(
-                "  {tile}   Fe3O4 - a capability microkernel for x86_64"
-            )),
-            7 => log::raw(format_args!(
-                "  {tile}   {} - {} build",
+            1..=4 => log::raw(format_args!("  {mark:<24}   {}", WORDMARK[i - 1])),
+            5 => log::raw(format_args!("  {mark:<24}   BY HEXGUARD SECURITY")),
+            7 => log::raw(format_args!("  {mark:<24}   x86_64 capability microkernel")),
+            8 => log::raw(format_args!(
+                "  {mark:<24}   {} - {} build",
                 env!("MAGNETITE_VERSION"),
                 env!("MAGNETITE_PROFILE")
             )),
-            8 => log::raw(format_args!(
-                "  {tile}   pre-alpha - for authorized security research"
+            9 => log::raw(format_args!(
+                "  {mark:<24}   pre-alpha - for authorized security research"
             )),
-            _ => log::raw(format_args!("  {tile}")),
+            _ => log::raw(format_args!("  {mark}")),
         }
     }
     log::raw(format_args!(""));
