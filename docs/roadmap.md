@@ -146,8 +146,10 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
   snapshot and keep all network device access in the driver.
 - [x] Check [bounded IPv4 headers](adr/0034-ipv4-headers.md) in the isolated
   packet server. Test both length fields over a private QEMU link.
-- [ ] Define payload ownership and the lifetime of a receive buffer before
-  adding a transport service. Keep the parser separate from device access.
+- [x] Define [receive buffer ownership](adr/0037-udp-delivery.md) and
+  deliver a UDP payload of up to 16 bytes by value during the boot check.
+- [ ] Define port ownership, queue limits and transmit rights before
+  offering UDP to applications. Keep the parser separate from device access.
 - [ ] Review device isolation (#208) before moving beyond QEMU. Document the
   firmware assumptions and verify that unsupported configurations refuse
   device access.

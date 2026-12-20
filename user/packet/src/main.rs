@@ -3,12 +3,13 @@
 #![forbid(unsafe_code)]
 
 //! A parser for one read-only snapshot at a time
-//! ([ARP](../../../docs/adr/0033-arp-parser-server.md) and
-//! [IPv4](../../../docs/adr/0034-ipv4-headers.md)). Root owns all
+//! ([ARP](../../../docs/adr/0033-arp-parser-server.md),
+//! [IPv4](../../../docs/adr/0034-ipv4-headers.md) and
+//! [UDP](../../../docs/adr/0037-udp-delivery.md)). Root owns all
 //! network I/O and supplies the expected addresses in a synchronous IPC call.
 
 use arp::protocol::{self as arp_ipc, SNAPSHOT_AT};
-use ipv4::protocol as ip_ipc;
+use ipv4::{protocol as ip_ipc, udp};
 use server::{serve, Port, Reply, Request};
 use sys::{label, MessageInfo, SysError};
 
@@ -29,7 +30,7 @@ fn unused_slots_empty() -> bool {
 }
 
 /// The mapping exists by the time root makes the first parse request.
-/// Both supported headers end with a two-byte access.
+/// All three fixed snapshot sizes end with a two-byte access.
 fn snapshot<const N: usize>() -> [u8; N] {
     let mut frame = [0; N];
     for (i, chunk) in (0u64..).zip(frame.chunks_mut(4)) {
@@ -64,6 +65,13 @@ fn parse(request: &Request) -> Reply {
                 return Reply::words(ip_ipc::MALFORMED);
             };
             Reply::words(ip_ipc::reply(query.parse(&snapshot())))
+        }
+        udp::protocol::PARSE => {
+            let Ok(query) = udp::protocol::decode_request(request.mr) else {
+                return invalid;
+            };
+            let bytes = snapshot::<{ udp::MAX_LEN }>();
+            Reply::words(udp::protocol::reply(udp::parse(query, &bytes)))
         }
         _ => invalid,
     }

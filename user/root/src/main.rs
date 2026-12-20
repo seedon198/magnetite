@@ -8,12 +8,13 @@
 //! stays. It is the one client of the disk
 //! ([ADR 0031](../../../docs/adr/0031-virtio-blk-server.md)) and of the card
 //! ([ADR 0032](../../../docs/adr/0032-virtio-net-server.md)). A separate
-//! [packet parser](../../../docs/adr/0034-ipv4-headers.md) checks headers.
+//! [packet parser](../../../docs/adr/0037-udp-delivery.md) checks headers
+//! and delivers one bounded UDP payload during the gateway check.
 
 use core::fmt::{self, Write};
 
 use arp::protocol::{self as arp_ipc, SNAPSHOT_AT};
-use ipv4::protocol as ip_ipc;
+use ipv4::{protocol as ip_ipc, udp};
 use server::{start, Layout, Slots, Syscalls};
 use sys::{kind_code, label, MessageInfo, ObjectKind, Rights, SysError, CONSOLE, UNTYPED};
 use virtio::{net, protocol};
@@ -117,7 +118,7 @@ const DEVMGR_BUDGET: u64 = 80 * 1024;
 const SERIAL_BUDGET: u64 = 64 * 1024;
 /// A virtio driver's, which also pays for its claim and its own memory.
 const VIRTIO_BUDGET: u64 = 128 * 1024;
-/// Includes the frame holding a copy of the incoming header.
+/// Includes the frame holding the read-only packet snapshot.
 const PARSER_BUDGET: u64 = 80 * 1024;
 
 fn say(args: fmt::Arguments) {
@@ -417,14 +418,13 @@ fn start_parser(slots: &mut Slots) -> Result<(), SysError> {
 
 /// The driver's page stays private to the driver and root. Keep this copy
 /// stable until the worker replies and accept only its exact reply format.
-fn parser_call(
-    op: u32,
-    words: [u64; 4],
-    header: &[u8; arp::FRAME_LEN],
-) -> Result<[u64; 4], SysError> {
-    write_shared(SNAPSHOT_AT, header);
+fn parser_call(op: u32, words: [u64; 4], bytes: &[u8]) -> Result<[u64; 4], SysError> {
+    // Start with a zeroed page. After each completed call clear the entire
+    // window before changing protocols. A timeout abandons the page instead.
+    write_shared(SNAPSHOT_AT, bytes);
     let info = MessageInfo::new(op, 3, 0);
     let reply = service_call(PARSER, info, words)?;
+    write_shared(SNAPSHOT_AT, &[0; udp::MAX_LEN]);
     if reply.info != MessageInfo::new(0, 4, 0) {
         return Err(SysError::InvalidSyscall);
     }
@@ -439,12 +439,67 @@ fn parse_reply(
     arp_ipc::decode_reply(query, words).map_err(|_| SysError::InvalidSyscall)
 }
 
-/// While waiting for ARP, report at most one IPv4 header. Select a message
-/// by EtherType. The worker checks that type again before accepting a frame.
+/// Limit console output while polling for the ARP reply.
+#[derive(Default)]
+struct Reports {
+    ipv4: bool,
+    udp: bool,
+}
+
+/// Read only bytes that the driver reported, including odd-length payloads.
+fn copy_tail(bytes: &mut [u8], from: usize) {
+    for (offset, byte) in bytes.iter_mut().enumerate().skip(from) {
+        *byte = sys::read_sized(NET_DRIVER.shared_at + offset as u64, 1) as u8;
+    }
+}
+
+/// The worker's first reply is untrusted. Check the declared length and
+/// destination port against our private prefix before exposing any payload.
+fn receive_udp(
+    query: ipv4::Query,
+    packet: ipv4::Packet,
+    header: &[u8; ipv4::HEADER_LEN],
+) -> Result<Option<udp::Datagram>, SysError> {
+    let Some(end) = udp::snapshot_len(packet) else {
+        return Ok(None);
+    };
+    if query.parse(header) != Some(packet) {
+        return Err(SysError::InvalidSyscall);
+    }
+
+    let mut bytes = [0; udp::MAX_LEN];
+    let Some(prefix) = bytes.first_chunk_mut::<{ udp::HEADER_LEN }>() else {
+        return Err(SysError::InvalidSyscall);
+    };
+    prefix[..ipv4::HEADER_LEN].copy_from_slice(header);
+    copy_tail(prefix, ipv4::HEADER_LEN);
+    if !udp::accepts_prefix(packet, prefix) {
+        return Ok(None);
+    }
+    copy_tail(&mut bytes[..end], udp::HEADER_LEN);
+    let words = parser_call(
+        udp::protocol::PARSE,
+        udp::protocol::request(query),
+        &bytes[..end],
+    )?;
+    let datagram =
+        udp::protocol::decode_reply(query, packet, words).map_err(|_| SysError::InvalidSyscall)?;
+    if let Some(ref data) = datagram {
+        // A valid length alone cannot establish which bytes the peer sent.
+        if data.source_port.to_be_bytes() != bytes[34..36]
+            || data.payload() != &bytes[udp::HEADER_LEN..end]
+        {
+            return Err(SysError::InvalidSyscall);
+        }
+    }
+    Ok(datagram)
+}
+
+/// Root chooses a request by EtherType. The worker validates the frame.
 fn received(
     query: arp::Query,
     len: u64,
-    reported_ip: &mut bool,
+    reports: &mut Reports,
 ) -> Result<Option<[u8; 6]>, SysError> {
     let len = u32::try_from(len).map_err(|_| SysError::InvalidSyscall)?;
     if !net::FRAME.contains(&len) {
@@ -454,38 +509,45 @@ fn received(
     if len < ipv4::HEADER_LEN {
         return Ok(None);
     }
-    let mut header = [0; arp::FRAME_LEN];
-    header[..ipv4::HEADER_LEN].copy_from_slice(&read_shared::<{ ipv4::HEADER_LEN }>(NET_DRIVER));
+    let header = read_shared::<{ ipv4::HEADER_LEN }>(NET_DRIVER);
     match [header[12], header[13]] {
         [0x08, 0x06] if len >= arp::FRAME_LEN => {
-            // Copy the rest of the ARP header only for complete ARP frames.
-            for (i, pair) in header[ipv4::HEADER_LEN..]
-                .as_chunks_mut::<2>()
-                .0
-                .iter_mut()
-                .enumerate()
-            {
-                let at = NET_DRIVER.shared_at + (ipv4::HEADER_LEN + i * 2) as u64;
-                pair.copy_from_slice(&(sys::read_sized(at, 2) as u16).to_le_bytes());
-            }
-            parse_reply(query, &header)
+            let mut frame = [0; arp::FRAME_LEN];
+            frame[..ipv4::HEADER_LEN].copy_from_slice(&header);
+            copy_tail(&mut frame, ipv4::HEADER_LEN);
+            parse_reply(query, &frame)
         }
-        [0x08, 0x00] if !*reported_ip => {
-            // The last eight bytes stay zero even after an earlier ARP call.
+        [0x08, 0x00] if !reports.udp => {
             let ip = ipv4::Query {
                 local_mac: query.local_mac,
                 local_ip: query.local_ip,
                 frame_len: len,
             };
             let words = parser_call(ip_ipc::PARSE, ip_ipc::request(ip), &header)?;
-            let packet = ip_ipc::decode_reply(ip, words).map_err(|_| SysError::InvalidSyscall)?;
-            if let Some(packet) = packet {
+            let Some(packet) =
+                ip_ipc::decode_reply(ip, words).map_err(|_| SysError::InvalidSyscall)?
+            else {
+                return Ok(None);
+            };
+            if !reports.ipv4 {
                 let [a, b, c, d] = packet.source_ip;
                 say(format_args!(
                     "root: IPv4 from {a}.{b}.{c}.{d} protocol {} length {}",
                     packet.protocol, packet.total_len
                 ));
-                *reported_ip = true;
+                reports.ipv4 = true;
+            }
+            if let Some(data) = receive_udp(ip, packet, &header)? {
+                // Never print arbitrary network content to the boot console.
+                reports.udp = true;
+                if data.payload() == b"magnetite" {
+                    say(format_args!(
+                        "root: UDP port {} received {} bytes from port {}",
+                        udp::PORT,
+                        data.payload().len(),
+                        data.source_port
+                    ));
+                }
             }
             Ok(None)
         }
@@ -522,11 +584,11 @@ fn use_card(slots: &mut Slots) -> Result<(), SysError> {
     if ask(NET_DRIVER, net::protocol::SEND, arp::FRAME_LEN as u64)?.0 != net::protocol::DONE {
         return Err(SysError::InvalidSyscall);
     }
-    let mut reported_ip = false;
+    let mut reports = Reports::default();
     for _ in 0..PATIENCE {
         match ask(NET_DRIVER, net::protocol::RECEIVE, 0)? {
             (net::protocol::DONE, len) => {
-                if let Some(gateway) = received(query, len, &mut reported_ip)? {
+                if let Some(gateway) = received(query, len, &mut reports)? {
                     say(format_args!("root: gateway MAC {gateway:02x?}"));
                     say(format_args!("root: the network answered"));
                     return Ok(());

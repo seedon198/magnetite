@@ -51,8 +51,9 @@ the invocation API).
    the claimed function, read-only configuration page and memory for its
    buffers. The driver polls the card. Root alone calls its endpoint and
    shares a page with it for Ethernet frames.
-3. The [ARP and IPv4 parser](../adr/0034-ipv4-headers.md) can signal readiness
-   and receive calls from root. It reads a separate copy of the header.
+3. The [packet parser](../adr/0037-udp-delivery.md) can signal readiness
+   and receive calls from root. It reads a separate snapshot of each
+   header and, for bounded UDP requests, up to 16 payload bytes.
    It has no frame or address-space capability to change the mapping and
    no way to ask the driver to send a frame. Root checks the reply and
    uses it only for the QEMU boot diagnostic.

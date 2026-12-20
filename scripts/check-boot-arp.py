@@ -45,13 +45,53 @@ def check_ipv4(records, serial):
         sys.exit(f"boot-test: unexpected IPv4 reports {reports!r}")
 
 
+def check_udp(records, serial):
+    """Check that the peer sent the six fixtures and the guest sent only ARP."""
+    if len(records) != 8 or not records[0].startswith(REQUEST):
+        sys.exit("boot-test: unexpected traffic on the private UDP link")
+    # Source port, destination port, payload size, UDP length, checksum state.
+    fixtures = [
+        (4001, 4243, 9, 17, "valid"),
+        (4002, 4242, 12, 19, "valid"),
+        (4003, 4242, 17, 25, "valid"),
+        (4004, 4242, 11, 19, "absent"),
+        (4005, 4242, 16, 24, "corrupt"),
+        (4000, 4242, 9, 17, "valid"),
+    ]
+    for frame, (src, dst, size, length, state) in zip(records[1:7], fixtures):
+        if (len(frame) != 60 or frame[:6] != CARD or frame[12:15] != b"\x08\x00\x45"
+                or frame[23] != 17 or frame[26:34] != GATEWAY + LOCAL
+                or int.from_bytes(frame[16:18], "big") != size + 28
+                or struct.unpack_from("!HHH", frame, 34) != (src, dst, length)):
+            sys.exit(f"boot-test: wrong UDP fixture for port {src}")
+        pseudo = frame[26:34] + struct.pack("!HH", 17, size + 8)
+        data = pseudo + frame[34:42 + size] + bytes(size % 2)
+        valid = sum(word for word, in struct.iter_unpack("!H", data)) % 65535 == 0
+        actual = "absent" if frame[40:42] == bytes(2) else ("valid" if valid else "corrupt")
+        if actual != state:
+            sys.exit(f"boot-test: wrong UDP checksum fixture for port {src}")
+    if records[6][42:51] != b"magnetite":
+        sys.exit("boot-test: wrong UDP payload")
+    prefix = "[INFO] console[2]: root: IPv4 from "
+    if [line for line in serial if line.startswith(prefix)] != [prefix + "10.0.2.2 protocol 17 length 37"]:
+        sys.exit("boot-test: unexpected IPv4 reports on the UDP link")
+
+
 def check(capture, serial, expected):
     requested = False
     answered = False
     records = frames(capture)
-    if expected == "ipv4":
+    prefix = "[INFO] console[2]: root: UDP port "
+    reports = [line for line in serial if line.startswith(prefix)]
+    wanted = [prefix + "4242 received 9 bytes from port 4000"] if expected == "udp" else []
+    if reports != wanted:
+        sys.exit(f"boot-test: unexpected UDP reports {reports!r}")
+    if expected in ("ipv4", "udp"):
         records = list(records)
-        check_ipv4(records, serial)
+        if expected == "udp":
+            check_udp(records, serial)
+        else:
+            check_ipv4(records, serial)
         expected = "exchange"
     for frame in records:
         if expected == "silent":
@@ -77,6 +117,6 @@ def check(capture, serial, expected):
 
 if __name__ == "__main__":
     capture, log, expected = sys.argv[1:]
-    if expected not in ("exchange", "none", "silent", "ipv4"):
-        sys.exit("usage: check-boot-arp.py <capture> <serial log> <exchange|none|silent|ipv4>")
+    if expected not in ("exchange", "none", "silent", "ipv4", "udp"):
+        sys.exit("usage: check-boot-arp.py <capture> <serial log> <exchange|none|silent|ipv4|udp>")
     check(Path(capture).read_bytes(), Path(log).read_text(errors="replace").splitlines(), expected)

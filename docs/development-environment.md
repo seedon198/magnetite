@@ -149,11 +149,18 @@ contain exactly seven frames including the guest's ARP request. The
 only IPv4 report should be `root: IPv4 from 10.0.2.2 protocol 253 length 24`.
 See [ADR 0034](adr/0034-ipv4-headers.md) for the header checks.
 
+The `uefi-udp` test uses the same link to check [UDP delivery](adr/0037-udp-delivery.md).
+The peer sends a packet for the wrong port, a length mismatch, an oversized
+payload, an omitted checksum, a corrupt checksum and a valid datagram.
+Only the last one should produce `root: UDP port 4242 received 9 bytes from port 4000`.
+The capture must show all six fixtures between the ARP request and reply.
+
 ```sh
 cargo xtask iso
 scripts/boot-test.sh uefi-many-pci
 scripts/boot-test.sh uefi-other-mac
 scripts/boot-test.sh uefi-ipv4
+scripts/boot-test.sh uefi-udp
 scripts/boot-test.sh uefi-nopit
 ```
 
