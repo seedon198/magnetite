@@ -24,6 +24,20 @@ object by anything but a slot in the caller's own capability space.
 Every other register is preserved, and no kernel value ever reaches a user
 register (checked at every boot).
 
+## User selectors on return
+
+The first `iretq` and every subsequent `sysretq` use the same user code
+and stack selectors. The kernel sets bits 63:48 of `IA32_STAR` to `0x1b`.
+Adding 16 gives CS `0x2b` and adding 8 gives SS `0x23`. Both carry
+privilege level 3. The GDT entry at offset `0x18` remains empty.
+
+On AMD, `sysretq` preserves the low two bits when computing SS
+([AMD64 Architecture Programmer's Manual, vol. 3, SYSRET](https://www.scs.stanford.edu/~zyedidia/docs/x86/amd-manual-v3.pdf#page=523)).
+Using `0x18` as the base left SS at `0x20`. A timer interrupt then saved
+that selector and `iretq` faulted while returning to the user thread.
+Compile-time checks now verify the selectors derived from the MSR against
+the GDT. The boot checks exercise ring-3 preemption after a syscall.
+
 ## Numbers
 
 | Number | Name | Meaning |
