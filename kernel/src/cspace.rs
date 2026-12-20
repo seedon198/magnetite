@@ -155,6 +155,16 @@ impl Registry {
         self.cnodes.iter().all(Option::is_some)
     }
 
+    /// DeviceFrame and Interrupt children can separate two copies of the
+    /// same PCI claim in the derivation list. Check all live slots before
+    /// releasing a claim whose neighbours suggest it was the last copy.
+    fn holds_claim(&self, claim: ObjectRef) -> bool {
+        self.cnodes
+            .iter()
+            .flatten()
+            .any(|node| node.space.iter().any(|(_, cap)| cap.object == claim))
+    }
+
     /// Unregister the emptied CNode `c` and detach every thread from it.
     /// Returns those threads, one bit each, to be stopped.
     fn unregister(&mut self, c: u16) -> u64 {
@@ -283,6 +293,12 @@ impl Dying {
     fn settle(&mut self, ipc: &mut Ipc, r: &mut Registry, d: &Deleted<ObjectRef>) {
         crate::vspace::unmap(&d.cap, crate::ipc::hhdm());
         crate::device::unmap_dma(&d.cap);
+        if d.last {
+            if d.cap.object.kind == ObjectKind::PciDevice && r.holds_claim(d.cap.object) {
+                return;
+            }
+            crate::ipc::driver_irq::destroyed(ipc, d.cap.object);
+        }
         if d.last && d.cap.object.kind == ObjectKind::AddressSpace {
             // Threads running in it stop first (ADR 0023).
             crate::thread::stop_space_users(ipc, d.cap.object);
@@ -359,15 +375,15 @@ fn destroy(ipc: &mut Ipc, r: &mut Registry, d: &Deleted<ObjectRef>) {
 }
 
 /// Copy the capability at `src` into the empty `dst` as its child, with
-/// `rights` (a subset). A PageTable capability cannot be copied, so each
-/// table is installed in at most one place, and a copy of a Frame capability
-/// starts unmapped (ADR 0023).
+/// `rights` (a subset). Each PageTable can be installed in at most one
+/// place (ADR 0023). Each Interrupt has one owner (ADR 0039). Neither can
+/// be copied. Copies of Frame and DeviceFrame capabilities start unmapped.
 ///
 /// # Errors
-/// As for `mdb::copy`, and [`CapError::NotPermitted`] for a PageTable.
+/// As for `mdb::copy`, and [`CapError::NotPermitted`] for a PageTable or Interrupt.
 pub fn copy(r: &mut Registry, src: SlotRef, dst: SlotRef, rights: Rights) -> Result<(), CapError> {
     let kind = r.cap(src)?.object.kind;
-    if kind == ObjectKind::PageTable {
+    if matches!(kind, ObjectKind::PageTable | ObjectKind::Interrupt) {
         return Err(CapError::NotPermitted);
     }
     mdb::copy(r, src, dst, rights)?;
@@ -380,8 +396,8 @@ pub fn copy(r: &mut Registry, src: SlotRef, dst: SlotRef, rights: Rights) -> Res
 }
 
 /// Mint the capability at `src` into the empty `dst`: a copy with `rights`
-/// and `badge`. Frame and PageTable capabilities keep their mapping record
-/// in the badge word, so they cannot be minted (ADR 0023).
+/// and `badge`. Frame, DeviceFrame and PageTable use the badge word for a
+/// mapping (ADR 0023). Interrupt is private (ADR 0039). None can be minted.
 ///
 /// # Errors
 /// As for `mdb::mint`, and [`CapError::NotPermitted`] for those kinds.
@@ -395,7 +411,7 @@ pub fn mint(
     let kind = r.cap(src)?.object.kind;
     if matches!(
         kind,
-        ObjectKind::Frame | ObjectKind::PageTable | ObjectKind::DeviceFrame
+        ObjectKind::Frame | ObjectKind::PageTable | ObjectKind::DeviceFrame | ObjectKind::Interrupt
     ) {
         return Err(CapError::NotPermitted);
     }

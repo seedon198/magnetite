@@ -7,9 +7,11 @@
 //! [ADR 0022](../../docs/adr/0022-notification-wait.md),
 //! [ADR 0036](../../docs/adr/0036-bounded-ipc-calls.md)).
 
+mod driver_interrupt;
 mod engine;
 mod interrupt;
 
+pub use driver_interrupt::DriverInterrupt;
 pub use engine::{CapAccess, Effect, Ipc, Outcome, MAX_THREADS};
 pub use interrupt::Interrupt;
 

@@ -100,6 +100,13 @@ pub const fn page_entry(page: u64, write: bool) -> u64 {
     page | 1 | ((write as u64) << 1)
 }
 
+/// Remappable MSI address for one of the 256 entries in a one-page table.
+/// No subhandle, so the message data is zero.
+#[must_use]
+pub const fn interrupt_address(index: u8) -> u32 {
+    0xfee0_0010 | ((index as u32) << 5)
+}
+
 /// One legacy, fixed, edge-triggered interrupt to a single physical xAPIC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InterruptEntry(u64, u64);

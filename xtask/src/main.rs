@@ -32,6 +32,7 @@ const USER_PROGRAMS: &[(&str, &str)] = &[
 /// They are built first and embedded in those, not put on the ISO.
 const EMBEDDED_PROGRAMS: &[(&str, &str, &str)] = &[
     ("user-hello", "hello", "MAGNETITE_HELLO"),
+    ("user-edu", "edu", "MAGNETITE_EDU"),
     ("user-devmgr", "devmgr", "MAGNETITE_DEVMGR"),
     ("user-serial", "serial", "MAGNETITE_SERIAL"),
     ("user-serial", "serial-fault", "MAGNETITE_SERIAL_FAULT"),

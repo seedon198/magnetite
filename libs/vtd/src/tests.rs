@@ -111,6 +111,9 @@ fn picks_the_narrowest_table_depth_the_unit_walks() {
 
 #[test]
 fn interrupt_targets_one_xapic_and_checks_every_source_bit() {
+    assert_eq!(interrupt_address(0), 0xfee0_0010);
+    assert_eq!(interrupt_address(1), 0xfee0_0030);
+    assert_eq!(interrupt_address(255), 0xfee0_1ff0);
     let words = |sid| InterruptEntry::new(sid, 0xab, 0x40).unwrap().words();
     assert_eq!(words(0x0018), (0x0000_ab00_0040_0001, 0x4_0018));
     assert_eq!(words(0x0019).1, 0x4_0019);

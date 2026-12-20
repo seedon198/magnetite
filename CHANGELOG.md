@@ -32,6 +32,9 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- Deleting a copy of a PCI claim could release a device that was still
+  in use. The kernel now checks for other holders when a different kind
+  of capability separates copies in the derivation list (#211).
 - Fixed an AMD KVM boot failure when a timer interrupt resumed a user
   thread after a system call. Both QEMU test scripts now report a fatal
   exception immediately.
@@ -45,6 +48,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- A [ring-3 QEMU driver](docs/adr/0039-user-device-interrupt.md)
+  handles two interrupts, acknowledges the device and rearms the route.
+  Revoking the grant disconnects the source and wakes the waiting driver
+  with `Revoked` (#211).
 - A [serial driver supervisor](docs/adr/0038-serial-driver-recovery.md)
   can rebuild the driver once if it exits during the COM2 startup probe.
   It never replays a write. Boot tests cover a real page fault and a

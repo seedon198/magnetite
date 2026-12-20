@@ -196,6 +196,19 @@ pub enum Method {
         /// What the device may do.
         rights: Rights,
     },
+    /// Install one non-transferable interrupt in a running driver's CNode.
+    DeviceGrantInterrupt {
+        /// The live PCI claim.
+        device: CapId,
+        /// Thread allowed to receive and rearm.
+        thread: CapId,
+        /// Its capability space.
+        cnode: CapId,
+        /// The empty slot in that space.
+        dst: CapId,
+    },
+    /// Re-enable one interrupt after its owner consumed the signal.
+    InterruptRearm,
     /// Signal a Notification: OR `bits` into its signal word.
     NotificationSignal {
         /// Bits to set.
@@ -259,7 +272,10 @@ impl Method {
             Method::FrameUnmap => ObjectKind::Frame,
             Method::DeviceRegionFrame { .. } => ObjectKind::DeviceRegion,
             Method::IoPortRead { .. } | Method::IoPortWrite { .. } => ObjectKind::IoPort,
-            Method::DeviceClaim { .. } => ObjectKind::DeviceControl,
+            Method::DeviceClaim { .. } | Method::DeviceGrantInterrupt { .. } => {
+                ObjectKind::DeviceControl
+            }
+            Method::InterruptRearm => ObjectKind::Interrupt,
             Method::PciDeviceFrame { .. }
             | Method::PciDeviceSet { .. }
             | Method::PciDeviceMapDma { .. } => ObjectKind::PciDevice,
@@ -282,11 +298,13 @@ impl Method {
             Method::FrameIdentify | Method::IoPortRead { .. } => Rights::READ,
             Method::IoPortWrite { .. }
             | Method::DeviceClaim { .. }
+            | Method::DeviceGrantInterrupt { .. }
             | Method::PciDeviceSet { .. } => Rights::WRITE,
             Method::UntypedRetype { .. }
             | Method::UntypedRetypeCNode { .. }
             | Method::UntypedSplit { .. } => Rights::RETYPE,
             Method::NotificationSignal { .. } => Rights::SEND,
+            Method::InterruptRearm => Rights::RECV,
             Method::AddressSpaceMapTable { .. }
             | Method::AddressSpaceMapFrame { .. }
             | Method::FrameUnmap

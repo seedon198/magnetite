@@ -20,9 +20,9 @@ the invocation API).
 2. **Unforgeable handles.** A capability cannot be guessed or fabricated. It is
    a kernel-protected reference, named by an index into a per-task table; the
    object it points to and the rights it carries live in the kernel.
-3. **Explicit delegation.** A holder can copy a capability into a CNode
-   it controls or transfer it over IPC with the required rights. These
-   grants can be audited.
+3. **Explicit delegation.** A holder with the required rights can copy
+   transferable capabilities into a CNode it controls or send them over
+   IPC. An Interrupt stays with one designated thread.
 4. **Attenuation.** A capability can be *derived* into a weaker one (fewer
    rights, a sub-range), never a stronger one.
 5. **Small TCB.** Only the microkernel and `hal` are fully trusted. Everything
@@ -39,13 +39,14 @@ the invocation API).
 | `Endpoint` | an IPC rendezvous | send, receive |
 | `Notification` | async signal | signal, wait |
 | `IoPort` | a range of I/O ports | read, write |
-| `DeviceControl` | the authority to claim a PCI function | claim |
+| `DeviceControl` | the authority to claim a PCI function | claim, grant the test MSI |
+| [`Interrupt`](../adr/0039-user-device-interrupt.md) | one MSI for a designated thread | wait, rearm |
 | `PciDevice` | one claimed function | map registers and DMA buffers |
 | `DeviceFrame` | a page of device memory | map, read, write if allowed |
 
 ## How the network driver and parser are isolated
 
-1. Only root has [`DeviceControl`](../adr/0030-pci-device-capability.md).
+1. After boot checks only root has [`DeviceControl`](../adr/0030-pci-device-capability.md).
    The kernel refuses a claim unless DMA and device interrupts are confined.
 2. Root gives the [network driver](../adr/0032-virtio-net-server.md)
    the claimed function, read-only configuration page and memory for its

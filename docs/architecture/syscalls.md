@@ -43,7 +43,7 @@ the GDT. The boot checks exercise ring-3 preemption after a syscall.
 | Number | Name | Meaning |
 |---|---|---|
 | 1 | `Send` | send through an endpoint; blocks until received |
-| 2 | `Recv` | receive from an endpoint; blocks until a message arrives. On a Notification, wait for its bits |
+| 2 | `Recv` | receive from an endpoint or wait for Notification or Interrupt bits |
 | 3 | `Call` | send and wait for the reply; on a non-endpoint capability, invoke a kernel object method |
 | 4 | `Reply` | answer the caller in this thread's reply slot |
 | 5 | `ReplyRecv` | reply, then receive, in one step |
@@ -70,6 +70,10 @@ once if any are pending, or else when the next signal arrives; the message
 comes back empty, and the receive slot is unused. A signal wakes the longest
 waiter, and destroying the Notification wakes every waiter with `Revoked`.
 `sys::wait` wraps it.
+
+**`Recv` on an Interrupt** ([ADR 0039](../adr/0039-user-device-interrupt.md))
+returns the value `1` to its owner. Another thread gets `MissingRight`. Revocation
+wakes a blocked owner with `Revoked`. A deleted slot gives `InvalidCap`.
 
 ## Kernel object methods
 
@@ -102,6 +106,8 @@ the result in the message registers.
 | 20 | `PciDeviceFrame` | PciDevice (`MAP`) | `mr0` BAR, `mr1` page-aligned offset, `mr2` dst | none |
 | 21 | `PciDeviceSet` | PciDevice (`WRITE`) | `mr0` 1 on, 0 off | none |
 | 22 | `PciDeviceMapDma` | PciDevice (`MAP`) | `mr0` Frame slot, `mr1` window address, `mr2` rights | none |
+| 23 | `DeviceGrantInterrupt` | DeviceControl (`WRITE`) | `mr0` PciDevice, `mr1` Thread, `mr2` its CNode (each needs `WRITE`), `mr3` empty destination in that CNode | none |
+| 24 | `InterruptRearm` | Interrupt (`RECV`) | none | none |
 
 - A CNode method works on the CNode the invoked capability names: a
   destination slot, and the slot a delete or revoke names, are there, while a
@@ -139,7 +145,11 @@ the result in the message registers.
   `Again` if more remain: call it again to continue (`sys::revoke` loops).
 - Kind codes: Untyped 0, CNode 1, Frame 2, Endpoint 3, Notification 4,
   AddressSpace 5, Thread 6, PageTable 7, DeviceRegion 8, DeviceFrame 9, IoPort 10,
-  DeviceControl 11, PciDevice 12.
+  DeviceControl 11, PciDevice 12, Interrupt 13.
+- The Interrupt grant is limited to one verified QEMU `edu` requester per
+  boot. An Interrupt cannot be retyped, copied, minted, moved or sent over
+  IPC. Only the designated thread may rearm after consuming its signal.
+  Early, duplicate and non-owner rearming give `Unsupported`.
 - **I/O ports** ([ADR 0026](../adr/0026-io-port-capability.md)): an IoPort
   names a range, made by the kernel for COM2 only. Offsets outside it are
   `Unsupported`. It cannot be retyped, and copies cover the same range.

@@ -6,6 +6,7 @@ fn main() {
     let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     for (variable, name) in [
         ("MAGNETITE_HELLO", "hello.elf"),
+        ("MAGNETITE_EDU", "edu.elf"),
         ("MAGNETITE_DEVMGR", "devmgr.elf"),
         ("MAGNETITE_SERIAL", "serial.elf"),
         ("MAGNETITE_SERIAL_FAULT", "serial-fault.elf"),

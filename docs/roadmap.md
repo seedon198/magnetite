@@ -137,9 +137,10 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
   available (#212).
 - [x] Deliver a [test interrupt](adr/0035-device-interrupts.md) to a single
   owner in QEMU and verify that revocation blocks the next interrupt.
-- [ ] Agree the [driver binding API](adr/0035-device-interrupts.md#proposed-follow-up-for-ring-3)
-  and implement claim teardown, masking and rearming before moving a
-  driver from polling to interrupts (#211).
+- [x] Bind an interrupt to a [ring-3 QEMU driver](adr/0039-user-device-interrupt.md).
+  Check masking, owner-only rearming and revocation while waiting (#211).
+- [ ] Define a reusable interrupt allocation policy and support virtio
+  interrupts before replacing disk and network polling.
 - [x] Build and validate the QEMU [gateway exchange](architecture/overview.md#checking-the-gateway-in-qemu)
   in a host-tested Ethernet/IPv4 ARP library. Compare the result with an
   independent packet capture.

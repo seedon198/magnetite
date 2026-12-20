@@ -292,3 +292,29 @@ fn gives_out_only_pages_that_are_the_devices_registers() {
     assert_eq!(page(0, 0), None);
     assert_eq!(page(6, 0), None);
 }
+
+#[test]
+fn only_an_active_edu_with_the_exact_disabled_msi_layout_is_eligible() {
+    let find = |id, command, pointer, header| {
+        edu_msi(|at| match at {
+            0 => id,
+            4 => command,
+            0x34 => pointer,
+            0x40 => header,
+            _ => panic!("unexpected capability read"),
+        })
+    };
+    const ID: u32 = 0x11e8_1234;
+    const ON: u32 = 0x0010_0406;
+    assert_eq!(find(ID, ON, 0x40, 0x0080_0005), Some(0x40));
+    assert_eq!(find(ID ^ 1, ON, 0x40, EDU_MSI), None);
+    for bit in [1, 2, 10, 20] {
+        assert_eq!(find(ID, ON ^ (1 << bit), 0x40, EDU_MSI), None);
+    }
+    for pointer in [0, 0x3c, 0x41, 0xf4, 0xfc] {
+        assert_eq!(find(ID, ON, pointer, EDU_MSI), None);
+    }
+    for header in [0x0081_0005, 0x0080_5005, 0x0000_0005, 0x0080_0011] {
+        assert_eq!(find(ID, ON, 0x40, header), None);
+    }
+}

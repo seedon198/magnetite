@@ -145,6 +145,15 @@ fn find(object: ObjectRef) -> Option<Claimed> {
         .copied()
 }
 
+/// The active edu function, if this claim matches the source probed at boot.
+pub fn edu_msi(object: ObjectRef, source: u16) -> Option<hal::pci_function::EduMsi> {
+    let claim = find(object)?;
+    if claim.function != u64::from(source) {
+        return None;
+    }
+    hal::pci_function::EduMsi::find(claim.config)
+}
+
 /// The physical page `offset` bytes into register `bar`, if a driver may map
 /// it.
 pub fn page(object: ObjectRef, bar: u64, offset: u64) -> Option<u64> {

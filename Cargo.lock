@@ -156,6 +156,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-edu"
+version = "0.0.1"
+dependencies = [
+ "sys",
+]
+
+[[package]]
 name = "user-fault"
 version = "0.0.1"
 dependencies = [

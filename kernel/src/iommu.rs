@@ -260,7 +260,7 @@ impl TestInterrupt {
             let entry = vtd::InterruptEntry::new(source, apic, vector)
                 .expect("iommu: invalid interrupt destination");
             self.unit
-                .set_interrupt(Some(entry))
+                .set_interrupt(0, Some(entry))
                 .expect("iommu: install interrupt");
         })
         .expect("iommu: test device disappeared");
@@ -270,11 +270,17 @@ impl TestInterrupt {
     /// it before the Notification can be destroyed.
     pub fn revoke(self) {
         self.unit
-            .set_interrupt(None)
+            .set_interrupt(0, None)
             .expect("iommu: revoke interrupt");
         check_interrupt(&[Some(self.unit)], Some(self.source))
             .expect("iommu: test device disappeared");
         crate::info!("iommu: blocked the revoked test interrupt");
+        crate::ipc::driver_irq::prepare(self);
+    }
+
+    /// The verified PCI requester and the unit that blocked it.
+    pub fn requester(&self) -> (u16, Unit) {
+        (self.source, self.unit)
     }
 }
 

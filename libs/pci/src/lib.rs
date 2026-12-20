@@ -280,6 +280,23 @@ pub struct Span {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BadCapabilities;
 
+/// The only MSI layout accepted by the user interrupt check (ADR 0039).
+/// QEMU edu has a single 64-bit MSI, disabled, and no next capability.
+pub const EDU_MSI: u32 = 0x0080_0005;
+
+/// Return the offset of edu's MSI capability only on an active function
+/// with legacy interrupts off and the expected capability list.
+#[must_use]
+pub fn edu_msi(read: impl Fn(u16) -> u32) -> Option<u16> {
+    // Memory space, bus master, INTx disable, capability list present.
+    const REQUIRED: u32 = (1 << 1) | (1 << 2) | (1 << 10) | (1 << 20);
+    if read(0) != 0x11e8_1234 || read(4) & REQUIRED != REQUIRED {
+        return None;
+    }
+    let at = (read(0x34) & 0xff) as u16;
+    ((0x40..=0xf0).contains(&at) && at.is_multiple_of(4) && read(at) == EDU_MSI).then_some(at)
+}
+
 /// Where the MSI-X table and pending bits are, if the function has them.
 /// `read` gives the 32-bit word at an offset into its configuration space.
 ///

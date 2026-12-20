@@ -78,9 +78,14 @@ only attenuate, and a slot fills only when empty.
   call makes at most 64 deletions and then fails with `Again`, leaving a
   valid tree for the next call to continue from.
 - **The last capability.** When a delete leaves no other capability to the
-  same object, the object is destroyed. For an Endpoint, every thread queued
-  on it wakes with `Revoked`. Other kinds hold no kernel state to tear down
-  yet; their memory comes back when the task is reaped.
+  same object, the object is destroyed. Waiters on an Endpoint, Notification
+  or [Interrupt](../adr/0039-user-device-interrupt.md) wake with `Revoked`.
+  A PCI claim can have DeviceFrame or Interrupt children between its copies.
+  Before releasing an apparently last claim the kernel checks the registry
+  for any other slot naming it.
+- **Interrupt ownership.** Only `DeviceControl` can install an Interrupt,
+  and only for the verified QEMU test function. It cannot be copied, minted,
+  moved, transferred over IPC or retyped from Untyped.
 
 A delete or revoke can wake threads, so it runs under the `IPC` lock and then
 `CSPACES` (`ipc::with_caps`). A CNode leaves the registry only after every

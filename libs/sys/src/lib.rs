@@ -182,12 +182,12 @@ pub fn invoke(slot: u64, label: u32, args: &[u64]) -> Result<[u64; MSG_REGISTERS
     call(slot, MessageInfo::new(label, n as u8, 0), mr, NO_SLOT).map(|r| r.mr)
 }
 
-/// Wait on the Notification in `n`: return its pending bits, blocking until
-/// one is signalled if none are (`Recv` on a Notification, ADR 0022).
+/// Wait for the pending bits of a Notification or the private bit of an
+/// Interrupt (ADRs 0022 and 0039).
 ///
 /// # Errors
-/// The kernel's answer: `InvalidCap`, or `MissingRight` without `RECV`, or
-/// `Revoked` if the Notification is destroyed while this waits.
+/// `InvalidCap` for an invalid slot, `MissingRight` without receive authority
+/// and `Revoked` when the source is retired during a wait.
 pub fn wait(n: u64) -> Result<u64, SysError> {
     recv(n, NO_SLOT).map(|r| r.badge)
 }

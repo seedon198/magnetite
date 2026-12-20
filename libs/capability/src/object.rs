@@ -48,6 +48,8 @@ pub enum ObjectKind {
     /// One claimed PCI function, named by the page of Untyped memory it was
     /// made from.
     PciDevice,
+    /// A kernel-owned interrupt source for exactly one thread (ADR 0039).
+    Interrupt,
 }
 
 /// The ports an [`IoPort`](ObjectKind::IoPort) object covers, packed into its
@@ -207,7 +209,8 @@ impl DmaMapping {
 pub struct ObjectRef {
     /// What kind of object this is - tells the kernel how to interpret it.
     pub kind: ObjectKind,
-    /// Physical address of the object's storage.
+    /// Physical address for memory-backed objects. The kernel's singleton
+    /// DeviceControl and Interrupt use zero and have no addressable storage.
     pub phys: u64,
 }
 
@@ -248,7 +251,8 @@ impl ObjectKind {
             | ObjectKind::DeviceFrame
             | ObjectKind::IoPort
             | ObjectKind::DeviceControl
-            | ObjectKind::PciDevice => None,
+            | ObjectKind::PciDevice
+            | ObjectKind::Interrupt => None,
         }
     }
 }

@@ -29,6 +29,7 @@ use crate::cspace::{self, Registry, CSPACES};
 use crate::thread::{self, CONTEXTS};
 use crate::SCHED;
 
+pub(crate) mod driver_irq;
 mod irq;
 
 /// Every thread's IPC state.
@@ -123,7 +124,9 @@ pub fn reply(msg: Message, cap: Option<CapId>) -> Result<(), IpcError> {
 /// Clear exiting thread `t`'s IPC state and wake any caller waiting for
 /// its reply with `PeerExited`. Call with interrupts off.
 pub fn exit_thread(t: ThreadId) {
-    let outcome = IPC.lock().exit(t);
+    let mut ipc = IPC.lock();
+    driver_irq::stopping(&mut ipc, t);
+    let outcome = ipc.exit(t);
     wake(&outcome);
 }
 
@@ -209,11 +212,14 @@ static BLOCKED_ON: SpinLock<[Option<ObjectRef>; ::ipc::MAX_THREADS]> =
 /// on, out of a reply slot, and with a caller in its own reply slot woken.
 /// Call with `IPC` held; takes `SCHED`.
 pub fn stop(ipc: &mut Ipc, t: ThreadId) {
+    // A private interrupt waiter leaves its queue before ordinary teardown.
+    driver_irq::stopping(ipc, t);
     let on = BLOCKED_ON.lock()[t.0].take();
     let outcome = match on {
         Some(o) if ipc.queued(t) => match o.kind {
             ObjectKind::Notification => on_notification(o, |n| ipc.stop(t, Some(&mut n.waiters))),
-            _ => on_endpoint(o, |q| ipc.stop(t, Some(q))),
+            ObjectKind::Endpoint => on_endpoint(o, |q| ipc.stop(t, Some(q))),
+            _ => unreachable!("ipc: private waiter was not detached"),
         },
         _ => ipc.stop(t, None),
     };
@@ -229,7 +235,8 @@ pub fn waiting_on(obj: ObjectRef) -> Option<ThreadId> {
                 .waiters
                 .head
         }
-        _ => EndpointQueue::load(&hal::object::load_endpoint(obj, hhdm())).head,
+        ObjectKind::Endpoint => EndpointQueue::load(&hal::object::load_endpoint(obj, hhdm())).head,
+        _ => None,
     })
 }
 
@@ -240,6 +247,9 @@ pub fn wait(n: CapId) -> Result<u64, IpcError> {
         let me = SCHED.lock().current().expect("ipc: a running thread");
         let outcome = with_caps(|ipc, r| {
             let cap = r.lookup(me, n).map_err(|_| IpcError::InvalidCap)?;
+            if cap.object.kind == ObjectKind::Interrupt && cap.allows(Rights::RECV) {
+                return Ok((driver_irq::wait(ipc, me)?, cap.object));
+            }
             if cap.object.kind != ObjectKind::Notification {
                 return Err(IpcError::InvalidCap);
             }
@@ -260,7 +270,12 @@ impl CapAccess for Spaces<'_> {
     type Obj = ObjectRef;
 
     fn get(&mut self, t: ThreadId, slot: CapId) -> Result<Capability<ObjectRef>, CapError> {
-        self.0.lookup(t, slot)
+        let cap = self.0.lookup(t, slot)?;
+        // The IPC engine rechecks the source at rendezvous, before copying.
+        if cap.object.kind == ObjectKind::Interrupt {
+            return Err(CapError::NotPermitted);
+        }
+        Ok(cap)
     }
 
     fn is_empty(&mut self, t: ThreadId, slot: CapId) -> bool {
