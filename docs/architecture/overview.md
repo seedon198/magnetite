@@ -110,7 +110,10 @@ at the first function outside bus 0, the only bus it can claim from.
 
 The kernel initially [blocks DMA](../adr/0028-iommu-default-deny.md) and
 [device interrupts](../adr/0029-interrupt-remapping.md) on the supported
-Intel VT-d configuration. Drivers poll for completion. Without both forms
+Intel VT-d configuration. With QEMU's test device, the kernel briefly
+routes one [interrupt to an IPC server](../adr/0035-device-interrupts.md).
+It revokes the route and requires a fresh interrupt to be blocked before
+starting user programs. Drivers poll for completion. Without both forms
 of isolation, the kernel refuses PCI claims and the system can boot without
 the disk and network drivers.
 

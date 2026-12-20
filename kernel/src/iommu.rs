@@ -166,8 +166,8 @@ pub fn init(boot_info: &BootInfo) {
     );
     check_dma(boot_info, &units);
 
-    if block_interrupts(boot_info, &dmar, &units) {
-        check_interrupt(&units);
+    if block_interrupts(boot_info, &dmar, &mut units) {
+        let test = check_interrupt(&units, None);
         // Every unit must walk tables of one depth.
         let all =
             |f: fn(vtd::Capabilities) -> bool| units.iter().flatten().all(|u| f(u.capabilities()));
@@ -185,6 +185,7 @@ pub fn init(boot_info: &BootInfo) {
                 levels,
                 coherent: all(|c| c.coherent()),
             };
+            *TEST_INTERRUPT.lock() = test;
             CONFINED.store(true, Ordering::Relaxed);
         }
     }
@@ -196,12 +197,12 @@ pub fn init(boot_info: &BootInfo) {
 }
 
 /// Block every device interrupt, if the platform and every unit can.
-fn block_interrupts(boot_info: &BootInfo, dmar: &acpi::Dmar, units: &[Option<Unit>]) -> bool {
+fn block_interrupts(boot_info: &BootInfo, dmar: &acpi::Dmar, units: &mut [Option<Unit>]) -> bool {
     if !dmar.interrupt_remapping() {
         crate::info!("iommu: the platform has no interrupt remapping");
         return false;
     }
-    for unit in units.iter().flatten() {
+    for unit in units.iter_mut().flatten() {
         if let Err(e) = unit.block_interrupts(boot_info.hhdm_offset) {
             crate::warn!("iommu: interrupts are not blocked ({e:?})");
             return false;
@@ -226,41 +227,91 @@ fn block(boot_info: &BootInfo, virt: u64, phys: u64, root: u64) -> Result<Unit, 
 /// Forget recorded faults, so that the next is a check's own evidence.
 fn clear_faults(units: &[Option<Unit>]) {
     for unit in units.iter().flatten() {
-        while unit.take_fault().is_some() {}
+        // Revocation runs under the IPC lock with interrupts disabled.
+        // A device refilling the fault log must not keep us here forever.
+        assert!(
+            unit.capabilities().drain_faults(|| unit.take_fault()),
+            "iommu: fault log did not drain"
+        );
     }
 }
 
-/// If QEMU's `edu` device is there, have it raise an interrupt and require
-/// that the IOMMU stopped it.
-fn check_interrupt(units: &[Option<Unit>]) {
-    /// Fault reason: the interrupt table entry is not present.
-    const NOT_PRESENT: u8 = 0x22;
+/// Only the remapper that faulted this device's first MSI gets an entry.
+pub struct TestInterrupt {
+    unit: Unit,
+    source: u16,
+}
 
-    let Some((ecam, _)) = crate::pci::bounds() else {
-        return;
-    };
-    clear_faults(units);
-    let source = hal::cpu::without_interrupts(|| {
+static TEST_INTERRUPT: SpinLock<Option<TestInterrupt>> = SpinLock::new(None);
+
+/// The one boot interrupt source, available only after full confinement.
+pub fn take_test_interrupt() -> Option<TestInterrupt> {
+    if !confined() {
+        return None;
+    }
+    TEST_INTERRUPT.lock().take()
+}
+
+impl TestInterrupt {
+    /// Route one test MSI. The handler and its owner must already be installed.
+    pub fn send(&self, apic: u8, vector: u8) {
+        raise(|source| {
+            assert_eq!(source, self.source, "iommu: test device changed");
+            let entry = vtd::InterruptEntry::new(source, apic, vector)
+                .expect("iommu: invalid interrupt destination");
+            self.unit
+                .set_interrupt(Some(entry))
+                .expect("iommu: install interrupt");
+        })
+        .expect("iommu: test device disappeared");
+    }
+
+    /// The device has MSI off. Remove the route and synchronously invalidate
+    /// it before the Notification can be destroyed.
+    pub fn revoke(self) {
+        self.unit
+            .set_interrupt(None)
+            .expect("iommu: revoke interrupt");
+        check_interrupt(&[Some(self.unit)], Some(self.source))
+            .expect("iommu: test device disappeared");
+        crate::info!("iommu: blocked the revoked test interrupt");
+    }
+}
+
+fn raise(prepare: impl FnOnce(u16)) -> Option<u16> {
+    let (ecam, _) = crate::pci::bounds()?;
+    hal::cpu::without_interrupts(|| {
         let mut space = KERNEL_SPACE.lock();
-        hal::edu::raise_interrupt(space.as_mut()?, PROBE_VA, ecam)
-    });
-    let Some(source) = source else {
-        return;
-    };
-    let fault = units
+        hal::edu::raise_interrupt(space.as_mut()?, PROBE_VA, ecam, prepare)
+    })
+}
+
+/// Have `edu` raise an interrupt and require a fresh not-present fault.
+fn check_interrupt(units: &[Option<Unit>], expected: Option<u16>) -> Option<TestInterrupt> {
+    const NOT_PRESENT: u8 = 0x22;
+    clear_faults(units);
+    let source = raise(|source| {
+        if let Some(expected) = expected {
+            assert_eq!(source, expected, "iommu: test device changed");
+        }
+    })?;
+    let (unit, fault) = units
         .iter()
         .flatten()
-        .find_map(Unit::take_fault)
+        .find_map(|u| u.take_fault().map(|fault| (*u, fault)))
         .expect("iommu: no fault recorded for the test interrupt");
     assert!(
         fault.source == source && fault.reason == NOT_PRESENT,
         "iommu: the recorded fault is not the test interrupt's: {fault:?}"
     );
-    crate::info!(
-        "iommu: blocked a test interrupt from device 00:{:02x}.0 (reason {})",
-        source >> 3,
-        fault.reason
-    );
+    if expected.is_none() {
+        crate::info!(
+            "iommu: blocked a test interrupt from device 00:{:02x}.0 (reason {})",
+            source >> 3,
+            fault.reason
+        );
+    }
+    Some(TestInterrupt { unit, source })
 }
 
 /// If QEMU's `edu` device is there, have it attempt a DMA and require that the

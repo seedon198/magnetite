@@ -7,8 +7,10 @@
 //! [ADR 0022](../../docs/adr/0022-notification-wait.md)).
 
 mod engine;
+mod interrupt;
 
 pub use engine::{CapAccess, Effect, Ipc, Outcome, MAX_THREADS};
+pub use interrupt::Interrupt;
 
 use capability::object::{EndpointState, NotificationState};
 use capability::{MessageInfo, MSG_REGISTERS};

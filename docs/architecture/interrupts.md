@@ -52,6 +52,7 @@ even if the kernel stack is corrupt or overflowed.
 | `0x00`-`0x1F` | CPU exceptions (architecturally reserved) | `default_exception` (+ `#PF` probe recovery) |
 | `0x20`-`0x2F` | Legacy 8259 PICs, **remapped and fully masked** (`hal::pic`) | `0x27` / `0x2F`: spurious-IRQ sinks |
 | `0x30` | **LAPIC timer** - periodic, 100 Hz | kernel `timer_interrupt` (tick + preempt) |
+| `0x40` | QEMU `edu` MSI during the [boot check](../adr/0035-device-interrupts.md) | Wake the sole Notification owner once, then retire the vector and acknowledge any late MSI |
 | `0xFF` | LAPIC spurious-interrupt vector (`hal::lapic`) | no-op, no EOI |
 
 The PICs power up mapped onto `0x08`-`0x0F`, on top of CPU exceptions, so even
@@ -61,7 +62,7 @@ IRQ7/IRQ15, which lands harmlessly on `0x27`/`0x2F`.
 
 ## Hardware IRQs: the Local APIC timer and preemption
 
-Bring-up (`init_preemption` in `kmain`, after the ring-3 demo):
+The kernel calls `init_preemption` before the IPC and ring-3 checks.
 
 1. `hal::pic::disable()` - remap the 8259s to `0x20`-`0x2F` and mask them.
 2. `hal::lapic::init(space, va)` - read `IA32_APIC_BASE`, map the xAPIC

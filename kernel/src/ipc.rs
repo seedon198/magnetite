@@ -29,6 +29,8 @@ use crate::cspace::{self, Registry, CSPACES};
 use crate::thread::{self, CONTEXTS};
 use crate::SCHED;
 
+mod irq;
+
 /// Every thread's IPC state.
 static IPC: SpinLock<Ipc> = SpinLock::new(Ipc::new());
 
@@ -127,7 +129,10 @@ pub fn destroy(ipc: &mut Ipc, deleted: &mdb::Deleted<ObjectRef>) {
     }
     let outcome = match obj.kind {
         ObjectKind::Endpoint => on_endpoint(obj, |q| ipc.destroy_endpoint(q)),
-        ObjectKind::Notification => on_notification(obj, |n| ipc.destroy_notification(n)),
+        ObjectKind::Notification => {
+            irq::revoke(obj);
+            on_notification(obj, |n| ipc.destroy_notification(n))
+        }
         _ => return,
     };
     wake(&outcome);
@@ -392,7 +397,7 @@ pub fn demo(boot_info: &BootInfo) {
     // server's last slot (ADR 0020): the last-capability check relies on it.
     let ep = ObjectRef::new(ObjectKind::Endpoint, ep);
     let note = ObjectRef::new(ObjectKind::Notification, note);
-    let note_at = cspace::insert_root(SERVER, NOTE, Capability::new(note, Rights::ALL))
+    let note_at = cspace::insert_root(SERVER, NOTE, Capability::new(note, Rights::RECV))
         .expect("ipc: the server's Notification");
     let origin = cspace::insert_root(SERVER, ORIGIN, Capability::new(ep, Rights::ALL))
         .expect("ipc: the endpoint's original");
@@ -487,11 +492,15 @@ pub fn demo(boot_info: &BootInfo) {
     while waiting_on(note) != Some(SERVER) {
         crate::yield_now();
     }
-    with_caps(|ipc, _| signal(ipc, note, 0b110));
+    // Use the real test MSI when available, otherwise test ordinary signalling.
+    if !irq::test() {
+        with_caps(|ipc, _| signal(ipc, note, 0b110));
+    }
     while waiting_on(note) != Some(SERVER) {
         crate::yield_now();
     }
     with_caps(|ipc, r| cspace::delete(ipc, r, note_at)).expect("ipc: delete the Notification");
+    irq::assert_unbound();
     while IPC_DONE.load(Ordering::Acquire) < 4 {
         crate::yield_now();
     }
@@ -542,6 +551,11 @@ extern "C" fn ipc_server() -> ! {
 }
 
 extern "C" fn ipc_client() -> ! {
+    assert_eq!(
+        wait(NOTE),
+        Err(IpcError::InvalidCap),
+        "ipc: client owns the server's Notification"
+    );
     let request = Message {
         info: MessageInfo::new(42, 4, 1),
         mr: [1, 2, 3, 4],

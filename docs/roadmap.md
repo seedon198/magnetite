@@ -109,7 +109,7 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 **Status: in progress** (epic #21).
 
 - [x] An Intel IOMMU blocks all DMA by default ([ADR 0028](adr/0028-iommu-default-deny.md))
-- [x] Interrupt remapping blocks every device interrupt ([ADR 0029](adr/0029-interrupt-remapping.md))
+- [x] Interrupt remapping blocks device interrupts by default ([ADR 0029](adr/0029-interrupt-remapping.md))
 - [x] Claim a PCI device and reach its registers ([ADR 0030](adr/0030-pci-device-capability.md))
 - [x] DMA mappings for a claimed device (ADR 0030)
 - [x] A virtio disk driver as a server ([ADR 0031](adr/0031-virtio-blk-server.md))
@@ -128,9 +128,11 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
   when available and test the cooperative fallback (#204).
 - [x] Boot the developer command headlessly in CI, including KVM when
   available (#212).
-- [ ] Agree how to deliver device interrupts (#211). Before switching a
-  driver from polling, test that an interrupt reaches only its owner and
-  that revocation stops delivery.
+- [x] Deliver a [test interrupt](adr/0035-device-interrupts.md) to a single
+  owner in QEMU and verify that revocation blocks the next interrupt.
+- [ ] Agree the [driver binding API](adr/0035-device-interrupts.md#proposed-follow-up-for-ring-3)
+  and implement claim teardown, masking and rearming before moving a
+  driver from polling to interrupts (#211).
 - [x] Build and validate the QEMU [gateway exchange](architecture/overview.md#checking-the-gateway-in-qemu)
   in a host-tested Ethernet/IPv4 ARP library. Compare the result with an
   independent packet capture.

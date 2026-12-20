@@ -100,6 +100,32 @@ pub const fn page_entry(page: u64, write: bool) -> u64 {
     page | 1 | ((write as u64) << 1)
 }
 
+/// One legacy, fixed, edge-triggered interrupt to a single physical xAPIC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InterruptEntry(u64, u64);
+
+impl InterruptEntry {
+    /// Require an exact PCI requester ID, including the function number.
+    /// Refuse exception vectors, the spurious vector and broadcast destinations.
+    #[must_use]
+    pub const fn new(source: u16, apic: u8, vector: u8) -> Option<Self> {
+        if apic == 0xff || vector < 0x20 || vector == 0xff {
+            return None;
+        }
+        // xAPIC destination in bits 15:8 of the 32-bit destination field.
+        let low = ((apic as u64) << 40) | ((vector as u64) << 16) | 1;
+        // SVT=01 (verify SID), SQ=00 (compare all 16 bits).
+        let high = (1 << 18) | source as u64;
+        Some(Self(low, high))
+    }
+
+    /// Low (present) and high (source validation) words, in memory order.
+    #[must_use]
+    pub const fn words(self) -> (u64, u64) {
+        (self.0, self.1)
+    }
+}
+
 /// An invalidation queue entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Descriptor {
@@ -186,6 +212,14 @@ impl Capabilities {
             ((self.cap >> 24) & 0x3ff) * 16,
             ((self.cap >> 40) & 0xff) + 1,
         )
+    }
+
+    /// Drain at most one full set of recorded faults, then check once for
+    /// an empty log. Return false if the unit keeps producing new faults.
+    #[must_use]
+    pub fn drain_faults(&self, mut take: impl FnMut() -> Option<Fault>) -> bool {
+        let (_, count) = self.fault_records();
+        (0..=count).any(|_| take().is_none())
     }
 
     /// The offset of the IOTLB invalidate register.

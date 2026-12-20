@@ -32,6 +32,7 @@ pub struct Unit {
     base: u64,
     capabilities: Capabilities,
     queue: Option<Queue>,
+    interrupt_table: Option<u64>,
 }
 
 /// A unit's invalidation queue: its page, and a page the unit writes to when
@@ -72,6 +73,7 @@ impl Unit {
             base: virt,
             capabilities: Capabilities::new(0, 0),
             queue: None,
+            interrupt_table: None,
         };
         let (cap, ecap) = (unit.read64(vtd::CAP), unit.read64(vtd::ECAP));
         if cap == u64::MAX || cap == 0 {
@@ -101,10 +103,7 @@ impl Unit {
         self.write64(vtd::RTADDR, root);
         self.set(vtd::SET_ROOT_POINTER, 0);
         self.wait(|| self.read32(vtd::GSTS) & vtd::ROOT_POINTER != 0)?;
-        if self.capabilities.needs_write_buffer_flush() {
-            self.set(vtd::WRITE_BUFFER_FLUSH, 0);
-            self.wait(|| self.read32(vtd::GSTS) & vtd::WRITE_BUFFER_FLUSH == 0)?;
-        }
+        self.flush_write_buffer()?;
         if self.capabilities.queued_invalidation() {
             let queue = Queue {
                 entries: self.table(hhdm)?,
@@ -137,10 +136,7 @@ impl Unit {
     /// [`Error::Unsupported`] or [`Error::Timeout`].
     pub fn invalidate_translations(&self) -> Result<(), Error> {
         let queue = self.queue.ok_or(Error::Unsupported)?;
-        if self.capabilities.needs_write_buffer_flush() {
-            self.set(vtd::WRITE_BUFFER_FLUSH, 0);
-            self.wait(|| self.read32(vtd::GSTS) & vtd::WRITE_BUFFER_FLUSH == 0)?;
-        }
+        self.flush_write_buffer()?;
         self.invalidate(queue, &[Descriptor::CONTEXTS, Descriptor::IOTLB])
     }
 
@@ -151,7 +147,7 @@ impl Unit {
     ///
     /// # Errors
     /// [`Error::Unsupported`], [`Error::NoMemory`] or [`Error::Timeout`].
-    pub fn block_interrupts(&self, hhdm: u64) -> Result<(), Error> {
+    pub fn block_interrupts(&mut self, hhdm: u64) -> Result<(), Error> {
         let queue = self.queue.ok_or(Error::Unsupported)?;
         if !self.capabilities.interrupt_remapping() {
             return Err(Error::Unsupported);
@@ -166,7 +162,43 @@ impl Unit {
             let status = self.read32(vtd::GSTS);
             status & (vtd::INTERRUPT_REMAPPING | vtd::COMPATIBILITY_FORMAT)
                 == vtd::INTERRUPT_REMAPPING
-        })
+        })?;
+        self.interrupt_table = Some(hhdm + table);
+        Ok(())
+    }
+
+    /// Install or remove entry zero for the boot interrupt check (ADR 0035).
+    /// The caller serializes access to the unit and keeps the source masked.
+    ///
+    /// # Errors
+    /// An uninitialized unit, occupied entry, or invalidation failure. A
+    /// failure after writing the entry must stop boot.
+    pub fn set_interrupt(&self, entry: Option<vtd::InterruptEntry>) -> Result<(), Error> {
+        let table = self.interrupt_table.ok_or(Error::Unsupported)?;
+        let queue = self.queue.ok_or(Error::Unsupported)?;
+        let at = table as *mut u64;
+        // SAFETY: block_interrupts retained this unit's dedicated, page-aligned
+        // HHDM frame. Each aligned word store is atomic on x86-64. Publish the
+        // source check before presence, clear presence before invalidating.
+        unsafe {
+            if let Some(entry) = entry {
+                if at.read_volatile() & 1 != 0 {
+                    return Err(Error::Unsupported);
+                }
+                let (low, high) = entry.words();
+                at.add(1).write_volatile(high);
+                at.write_volatile(low);
+            } else {
+                // Leave the exact SID check in place for any concurrent
+                // fetch of the old present word. This slot is never reused.
+                at.write_volatile(0);
+            }
+        }
+        if !self.capabilities.coherent() {
+            flush(table);
+        }
+        self.flush_write_buffer()?;
+        self.invalidate(queue, &[Descriptor::INTERRUPTS])
     }
 
     /// A zeroed frame for the unit to read, never freed.
@@ -176,6 +208,14 @@ impl Unit {
             flush(hhdm + frame);
         }
         Ok(frame)
+    }
+
+    fn flush_write_buffer(&self) -> Result<(), Error> {
+        if self.capabilities.needs_write_buffer_flush() {
+            self.set(vtd::WRITE_BUFFER_FLUSH, 0);
+            self.wait(|| self.read32(vtd::GSTS) & vtd::WRITE_BUFFER_FLUSH == 0)?;
+        }
+        Ok(())
     }
 
     fn invalidate_by_register(&self) -> Result<(), Error> {

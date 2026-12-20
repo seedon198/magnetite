@@ -15,6 +15,23 @@ fn locates_the_registers_the_capabilities_place() {
 }
 
 #[test]
+fn fault_drain_accepts_a_full_log_but_bounds_continuous_refills() {
+    let fault = Fault::decode(0, 1 << 63).unwrap();
+    for unit in [QEMU, Capabilities::new(0xff << 40, 0)] {
+        let (_, count) = unit.fault_records();
+        let mut full = (0..count).map(|_| fault);
+        assert!(unit.drain_faults(|| full.next()));
+        assert_eq!(full.next(), None);
+        let mut calls = 0;
+        assert!(!unit.drain_faults(|| {
+            calls += 1;
+            Some(fault)
+        }));
+        assert_eq!(calls, count + 1);
+    }
+}
+
+#[test]
 fn reads_what_the_unit_needs() {
     assert!(!QEMU.needs_write_buffer_flush());
     assert!(!QEMU.coherent());
@@ -90,6 +107,22 @@ fn picks_the_narrowest_table_depth_the_unit_walks() {
     assert_eq!(sagaw(0b0100).levels(), Some(4));
     assert_eq!(sagaw(0b0110).levels(), Some(3));
     assert_eq!(sagaw(0).levels(), None);
+}
+
+#[test]
+fn interrupt_targets_one_xapic_and_checks_every_source_bit() {
+    let words = |sid| InterruptEntry::new(sid, 0xab, 0x40).unwrap().words();
+    assert_eq!(words(0x0018), (0x0000_ab00_0040_0001, 0x4_0018));
+    assert_eq!(words(0x0019).1, 0x4_0019);
+    assert_eq!(words(0xfffe).1, 0x4_fffe);
+}
+
+#[test]
+fn interrupt_rejects_broadcast_and_reserved_vectors() {
+    assert_eq!(InterruptEntry::new(0x18, 0xff, 0x40), None);
+    for vector in [0, 0x1f, 0xff] {
+        assert_eq!(InterruptEntry::new(0x18, 0, vector), None);
+    }
 }
 
 #[test]

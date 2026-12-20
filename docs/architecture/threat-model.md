@@ -106,9 +106,12 @@ On a machine with an Intel IOMMU, the kernel turns it on with nothing mapped,
 so no device can reach memory
 ([ADR 0028](../adr/0028-iommu-default-deny.md)). DMA is open until that point
 in boot. Reserved ranges the firmware asks for are blocked too. Interrupt
-remapping is turned on with an empty table, so no device can interrupt the CPU
-through the IOMMU ([ADR 0029](../adr/0029-interrupt-remapping.md)). Blocking
-the compatibility interrupt format rests on the VT-d specification; boot tests
+remapping starts with an empty table
+([ADR 0029](../adr/0029-interrupt-remapping.md)). A [boot check](../adr/0035-device-interrupts.md)
+temporarily permits one exact requester ID to interrupt a kernel IPC server
+through a dedicated vector. It removes that route and verifies a fresh fault
+before starting user programs. Blocking the compatibility interrupt format
+rests on the VT-d specification. Boot tests
 only exercise the remappable format. On a machine without interrupt remapping
 or without an IOMMU (or with only an AMD one), devices are not confined, and
 no capability that allows DMA may be given out.

@@ -1,4 +1,4 @@
-//! QEMU's `edu` test device, used once at boot to show that the IOMMU blocks a
+//! QEMU's `edu` test device, used at boot to show that the IOMMU blocks a
 //! real DMA ([ADR 0028](../../docs/adr/0028-iommu-default-deny.md)). Nothing
 //! happens unless the device is present.
 
@@ -71,10 +71,15 @@ pub fn probe(space: &mut AddressSpace, virt: u64, ecam: u64, hhdm: u64) -> Optio
 /// Have `edu` send a message-signalled interrupt, as a remappable format
 /// request for entry 0 of the interrupt remapping table. Only call this once
 /// the IOMMU remaps interrupts; without that the message would mean something
-/// else. `space` and `virt` are as for [`probe`]. Returns the device, as a
-/// fault record names it, once the message has been sent.
-pub fn raise_interrupt(space: &mut AddressSpace, virt: u64, ecam: u64) -> Option<u16> {
-    let sent = send(space, virt, ecam);
+/// else. `space` and `virt` are as for [`probe`]. `prepare` gets the requester
+/// ID with MSI off, before programming the message. Leaves MSI off.
+pub fn raise_interrupt(
+    space: &mut AddressSpace,
+    virt: u64,
+    ecam: u64,
+    prepare: impl FnOnce(u16),
+) -> Option<u16> {
+    let sent = send(space, virt, ecam, prepare);
     unmap(space, virt);
     sent
 }
@@ -117,13 +122,13 @@ fn find(space: &mut AddressSpace, virt: u64, ecam: u64) -> Option<Edu> {
     })
 }
 
-fn send(space: &mut AddressSpace, virt: u64, ecam: u64) -> Option<u16> {
+fn send(space: &mut AddressSpace, virt: u64, ecam: u64, prepare: impl FnOnce(u16)) -> Option<u16> {
     let edu = find(space, virt, ecam)?;
     let config = edu.config;
     // SAFETY: every access is an aligned register inside the function's mapped
     // 4 KiB of configuration space (capability pointers are below 256) or its
     // mapped registers. The only interrupt raised is a remappable request,
-    // which the caller has the IOMMU check against an empty table.
+    // which the caller has the IOMMU check against entry zero.
     unsafe {
         let read16 = |at: u64| ((config + at) as *const u16).read_volatile();
         let write16 = |at: u64, v: u16| ((config + at) as *mut u16).write_volatile(v);
@@ -144,6 +149,8 @@ fn send(space: &mut AddressSpace, virt: u64, ecam: u64) -> Option<u16> {
             return None;
         }
         let control = read16(at + 2);
+        write16(at + 2, control & !MSI_ENABLE);
+        prepare(edu.source);
         let data = if control & MSI_64BIT != 0 {
             write32(at + 8, 0);
             at + 12
