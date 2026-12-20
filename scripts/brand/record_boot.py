@@ -6,7 +6,7 @@ boot banner is dropped. Lines are coloured like the other README images: the
 hexagon in Signal, summary keys dimmed, log tags green, amber or red.
 The file uses only ANSI indices; boot_gif.sh's agg theme maps them to the
 brand palette. Real timing is kept, but each pause is
-clamped so the recording stays short.
+clamped and the completed banner is held briefly for readability.
 
 Usage: record_boot.py <out.cast>
 """
@@ -85,7 +85,9 @@ def colour(l):
 
 cols = max(len(l) for _, l in timed) + 2
 events, t = [], 0.6
-prompt = "$ cargo xtask run"
+prompt = "$ KERNEL_PROFILE=release cargo xtask run" if any(
+    "release build" in line for _, line in timed
+) else "$ cargo xtask run"
 events.append([0.3, "o", "\x1b[?25l" + paint("$ ", DIM)])  # hide the cursor
 for ch in prompt[2:]:
     t += 0.06
@@ -98,6 +100,8 @@ for when, l in timed:
     t += min(max(when - prev, 0.025), 0.8)
     prev = when
     events.append([round(t, 3), "o", colour(l) + "\r\n"])
+    if l.startswith("  kaslr "):
+        t += 1.8
 events.append([round(t + 3.0, 3), "o", ""])  # hold the last frame
 
 header = {"version": 2, "width": cols, "height": 34,
