@@ -15,6 +15,7 @@ bench = false
 
 [dependencies]
 arp = { path = "../../libs/arp" }
+ipv4 = { path = "../../libs/ipv4" }
 pci = { path = "../../libs/pci" }
 virtio = { path = "../../libs/virtio" }
 driver = { path = "../../libs/driver" }

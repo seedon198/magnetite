@@ -9,7 +9,7 @@ fn main() {
         ("MAGNETITE_SERIAL", "serial.elf"),
         ("MAGNETITE_DISK", "disk.elf"),
         ("MAGNETITE_NET", "net.elf"),
-        ("MAGNETITE_ARP", "arp-server.elf"),
+        ("MAGNETITE_PACKET", "packet-server.elf"),
     ] {
         println!("cargo:rerun-if-env-changed={variable}");
         let image = match std::env::var_os(variable) {

@@ -1,19 +1,20 @@
 [package]
-name = "user-arp"
+name = "user-packet"
 version = "0.0.1"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Magnetite user program for isolated ARP reply validation."
+description = "Magnetite user program for isolated ARP and IPv4 header validation."
 publish = false
 
 [[bin]]
-name = "arp-server"
+name = "packet-server"
 path = "src/main.rs"
 test = false
 bench = false
 
 [dependencies]
 arp = { path = "../../libs/arp" }
+ipv4 = { path = "../../libs/ipv4" }
 server = { path = "../../libs/server" }
 sys = { path = "../../libs/sys" }

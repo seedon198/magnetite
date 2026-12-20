@@ -45,6 +45,10 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- The [isolated packet server](docs/adr/0034-ipv4-headers.md) checks IPv4
+  headers during the QEMU gateway exchange without receiving a payload
+  or any device capability. A private virtual link exercises valid and
+  invalid frames in CI (#21).
 - A QEMU boot test verifies that a working card with a different MAC
   address stays silent. The test checks the reported address, parser
   startup and the host packet capture (#21).

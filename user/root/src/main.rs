@@ -8,11 +8,12 @@
 //! stays. It is the one client of the disk
 //! ([ADR 0031](../../../docs/adr/0031-virtio-blk-server.md)) and of the card
 //! ([ADR 0032](../../../docs/adr/0032-virtio-net-server.md)). A separate
-//! [ARP parser](../../../docs/adr/0033-arp-parser-server.md) checks replies.
+//! [packet parser](../../../docs/adr/0034-ipv4-headers.md) checks headers.
 
 use core::fmt::{self, Write};
 
-use arp::protocol::{self as parser, SNAPSHOT_AT};
+use arp::protocol::{self as arp_ipc, SNAPSHOT_AT};
+use ipv4::protocol as ip_ipc;
 use server::{start, Layout, Slots, Syscalls};
 use sys::{kind_code, label, MessageInfo, ObjectKind, Rights, SysError, CONSOLE, UNTYPED};
 use virtio::{net, protocol};
@@ -21,7 +22,7 @@ const DEVMGR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devmgr.elf"));
 const SERIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial.elf"));
 const DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/disk.elf"));
 const NET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/net.elf"));
-const ARP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/arp-server.elf"));
+const PACKET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/packet-server.elf"));
 
 /// What one server is built from and spoken to through.
 #[derive(Clone, Copy)]
@@ -117,7 +118,7 @@ const SERIAL_BUDGET: u64 = 64 * 1024;
 /// A virtio driver's, which also pays for its claim and its own memory.
 const VIRTIO_BUDGET: u64 = 128 * 1024;
 /// Includes the frame holding a copy of the incoming header.
-const PARSER_BUDGET: u64 = 72 * 1024;
+const PARSER_BUDGET: u64 = 80 * 1024;
 
 fn say(args: fmt::Arguments) {
     let mut line = Line {
@@ -342,6 +343,9 @@ fn ask(which: Virtio, request: u32, arg: u64) -> Result<(u64, u64), SysError> {
     let info = MessageInfo::new(request, 1, 0);
     let mr = [arg, 0, 0, 0];
     let reply = sys::call(which.server.requests, info, mr, sys::NO_SLOT)?;
+    if reply.info != MessageInfo::new(0, 4, 0) || reply.mr[2..] != [0, 0] {
+        return Err(SysError::InvalidSyscall);
+    }
     Ok((reply.mr[0], reply.mr[1]))
 }
 
@@ -349,7 +353,7 @@ fn ask(which: Virtio, request: u32, arg: u64) -> Result<(u64, u64), SysError> {
 fn read_shared<const N: usize>(which: Virtio) -> [u8; N] {
     let mut bytes = [0; N];
     for (i, chunk) in (0u64..).zip(bytes.chunks_mut(4)) {
-        let word = sys::read_device(which.shared_at + 4 * i).to_le_bytes();
+        let word = sys::read_sized(which.shared_at + 4 * i, chunk.len() as u8).to_le_bytes();
         chunk.copy_from_slice(&word[..chunk.len()]);
     }
     bytes
@@ -378,7 +382,7 @@ fn start_parser(slots: &mut Slots) -> Result<(), SysError> {
         label::ADDRESS_SPACE_MAP_FRAME,
         &[SNAPSHOT, SNAPSHOT_AT, rw],
     )?;
-    if launch(PARSER, slots, ARP, &[])? != 1 {
+    if launch(PARSER, slots, PACKET, &[])? != 1 {
         return Err(SysError::InvalidSyscall);
     }
     let map = |rights| {
@@ -397,17 +401,80 @@ fn start_parser(slots: &mut Slots) -> Result<(), SysError> {
 
 /// The driver's page stays private to the driver and root. Keep this copy
 /// stable until the worker replies and accept only its exact reply format.
+fn parser_call(
+    op: u32,
+    words: [u64; 4],
+    header: &[u8; arp::FRAME_LEN],
+) -> Result<[u64; 4], SysError> {
+    write_shared(SNAPSHOT_AT, header);
+    let info = MessageInfo::new(op, 3, 0);
+    let reply = sys::call(PARSER.requests, info, words, sys::NO_SLOT)?;
+    if reply.info != MessageInfo::new(0, 4, 0) {
+        return Err(SysError::InvalidSyscall);
+    }
+    Ok(reply.mr)
+}
+
 fn parse_reply(
     query: arp::Query,
     frame: &[u8; arp::FRAME_LEN],
 ) -> Result<Option<[u8; 6]>, SysError> {
-    write_shared(SNAPSHOT_AT, frame);
-    let info = MessageInfo::new(parser::PARSE, 3, 0);
-    let reply = sys::call(PARSER.requests, info, parser::request(query), sys::NO_SLOT)?;
-    if reply.info != MessageInfo::new(0, 4, 0) {
+    let words = parser_call(arp_ipc::PARSE, arp_ipc::request(query), frame)?;
+    arp_ipc::decode_reply(query, words).map_err(|_| SysError::InvalidSyscall)
+}
+
+/// While waiting for ARP, report at most one IPv4 header. Select a message
+/// by EtherType. The worker checks that type again before accepting a frame.
+fn received(
+    query: arp::Query,
+    len: u64,
+    reported_ip: &mut bool,
+) -> Result<Option<[u8; 6]>, SysError> {
+    let len = u32::try_from(len).map_err(|_| SysError::InvalidSyscall)?;
+    if !net::FRAME.contains(&len) {
         return Err(SysError::InvalidSyscall);
     }
-    parser::decode_reply(query, reply.mr).map_err(|_| SysError::InvalidSyscall)
+    let len = len as usize;
+    if len < ipv4::HEADER_LEN {
+        return Ok(None);
+    }
+    let mut header = [0; arp::FRAME_LEN];
+    header[..ipv4::HEADER_LEN].copy_from_slice(&read_shared::<{ ipv4::HEADER_LEN }>(NET_DRIVER));
+    match [header[12], header[13]] {
+        [0x08, 0x06] if len >= arp::FRAME_LEN => {
+            // Copy the rest of the ARP header only for complete ARP frames.
+            for (i, pair) in header[ipv4::HEADER_LEN..]
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .enumerate()
+            {
+                let at = NET_DRIVER.shared_at + (ipv4::HEADER_LEN + i * 2) as u64;
+                pair.copy_from_slice(&(sys::read_sized(at, 2) as u16).to_le_bytes());
+            }
+            parse_reply(query, &header)
+        }
+        [0x08, 0x00] if !*reported_ip => {
+            // The last eight bytes stay zero even after an earlier ARP call.
+            let ip = ipv4::Query {
+                local_mac: query.local_mac,
+                local_ip: query.local_ip,
+                frame_len: len,
+            };
+            let words = parser_call(ip_ipc::PARSE, ip_ipc::request(ip), &header)?;
+            let packet = ip_ipc::decode_reply(ip, words).map_err(|_| SysError::InvalidSyscall)?;
+            if let Some(packet) = packet {
+                let [a, b, c, d] = packet.source_ip;
+                say(format_args!(
+                    "root: IPv4 from {a}.{b}.{c}.{d} protocol {} length {}",
+                    packet.protocol, packet.total_len
+                ));
+                *reported_ip = true;
+            }
+            Ok(None)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Read the card's address and, if it is the test card, ask the gateway for
@@ -439,20 +506,11 @@ fn use_card(slots: &mut Slots) -> Result<(), SysError> {
     if ask(NET_DRIVER, net::protocol::SEND, arp::FRAME_LEN as u64)?.0 != net::protocol::DONE {
         return Err(SysError::InvalidSyscall);
     }
+    let mut reported_ip = false;
     for _ in 0..PATIENCE {
         match ask(NET_DRIVER, net::protocol::RECEIVE, 0)? {
             (net::protocol::DONE, len) => {
-                // Only snapshot the fixed header. A shorter frame leaves
-                // stale data in the rest of the page, and padding is irrelevant.
-                let len = u32::try_from(len).map_err(|_| SysError::InvalidSyscall)?;
-                if !net::FRAME.contains(&len) {
-                    return Err(SysError::InvalidSyscall);
-                }
-                if len < arp::FRAME_LEN as u32 {
-                    continue;
-                }
-                let frame = read_shared::<{ arp::FRAME_LEN }>(NET_DRIVER);
-                if let Some(gateway) = parse_reply(query, &frame)? {
+                if let Some(gateway) = received(query, len, &mut reported_ip)? {
                     say(format_args!("root: gateway MAC {gateway:02x?}"));
                     say(format_args!("root: the network answered"));
                     return Ok(());

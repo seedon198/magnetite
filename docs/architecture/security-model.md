@@ -51,7 +51,7 @@ the invocation API).
    the claimed function, read-only configuration page and memory for its
    buffers. The driver polls the card. Root alone calls its endpoint and
    shares a page with it for Ethernet frames.
-3. The [ARP parser](../adr/0033-arp-parser-server.md) can signal readiness
+3. The [ARP and IPv4 parser](../adr/0034-ipv4-headers.md) can signal readiness
    and receive calls from root. It reads a separate copy of the header.
    It has no frame or address-space capability to change the mapping and
    no way to ask the driver to send a frame. Root checks the reply and

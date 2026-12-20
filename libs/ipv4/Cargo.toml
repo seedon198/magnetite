@@ -1,0 +1,8 @@
+[package]
+name = "ipv4"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Receive-only Ethernet and IPv4 header validation for Magnetite."
+publish = false

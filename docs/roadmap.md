@@ -137,8 +137,10 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 - [x] Define the [ARP parser's IPC contract](adr/0033-arp-parser-server.md#ipc-contract)
   and check the gateway reply in a separate server. Give it a read-only
   snapshot and keep all network device access in the driver.
-- [ ] Define how the server will receive bounded IPv4 packets. Keep device
-  access separate and test length checks before adding IP services.
+- [x] Check [bounded IPv4 headers](adr/0034-ipv4-headers.md) in the isolated
+  packet server. Test both length fields over a private QEMU link.
+- [ ] Define payload ownership and the lifetime of a receive buffer before
+  adding a transport service. Keep the parser separate from device access.
 - [ ] Review device isolation (#208) before moving beyond QEMU. Document the
   firmware assumptions and verify that unsupported configurations refuse
   device access.

@@ -14,7 +14,7 @@
 Magnetite is an x86-64 [microkernel](../adr/0004-kernel-architecture.md).
 The kernel runs in ring 0 and manages memory, scheduling, capabilities,
 interprocess communication (IPC) and device isolation. The root server,
-PCI device manager, drivers and ARP parser run in ring 3, each in its own
+PCI device manager, drivers and packet parser run in ring 3, each in its own
 address space.
 
 <p align="center">
@@ -69,11 +69,11 @@ and private buffers so the client cannot change a frame in flight.
 The [root server](../../user/root/src/main.rs) reads the card's MAC address.
 Only the QEMU test address `52:54:00:4d:41:47` triggers this check.
 
-1. Root starts a [separate ARP parser](../../user/arp/src/main.rs).
+1. Root starts a [separate packet parser](../../user/packet/src/main.rs).
    Root alone calls the network driver. It sends a request for `10.0.2.2`
    from `10.0.2.77` and polls for a reply up to 10,000 times.
-2. Root checks the length before copying the first 42 bytes to a separate
-   page. It skips shorter frames because bytes past the end can belong
+2. For ARP, root checks the length before copying the first 42 bytes
+   to a separate page. It skips shorter frames because bytes past the end can belong
    to a previous frame. The parser sees the copy read-only.
 3. Root calls the parser with the addresses from the original query.
    The [ARP library](../../libs/arp/src/lib.rs) checks the Ethernet and
@@ -82,6 +82,15 @@ Only the QEMU test address `52:54:00:4d:41:47` triggers this check.
 4. Root validates the [IPC reply](../adr/0033-arp-parser-server.md#ipc-contract)
    and logs the matching address. The [boot test](../../scripts/check-boot-arp.py)
    compares it with a capture outside the guest.
+
+## Receiving IPv4 headers
+
+While waiting for the gateway, root can pass the same worker the first
+34 bytes of an Ethernet frame carrying IPv4. The [worker](../../user/packet/)
+checks the address, checksum, flags and total length against the original
+frame size. Root checks the result and reports at most one valid header.
+No IPv4 payload is copied to the worker or sent in reply.
+[ADR 0034](../adr/0034-ipv4-headers.md) defines the limits and IPC format.
 
 ## Looking up a PCI function
 
@@ -121,7 +130,8 @@ and the [threat model](threat-model.md#device-access).
 | System calls | [User API](../../libs/sys/), [kernel dispatch](../../kernel/src/syscall.rs) | [System calls](syscalls.md) |
 | Servers | [Program loader](../../libs/loader/), [server library](../../libs/server/), [programs](../../user/) | [Server startup](../adr/0027-root-server.md) |
 | Devices | [PCI](../../libs/pci/), [IOMMU](../../kernel/src/iommu.rs), [driver setup](../../libs/driver/), [virtio](../../libs/virtio/) | [Device access](threat-model.md#device-access) |
-| Address resolution | [ARP library](../../libs/arp/), [parser server](../../user/arp/) | [Parser isolation](../adr/0033-arp-parser-server.md) |
+| Address resolution | [ARP library](../../libs/arp/), [parser server](../../user/packet/) | [Parser isolation](../adr/0033-arp-parser-server.md) |
+| IPv4 headers | [Validator](../../libs/ipv4/), [boot peer](../../scripts/ipv4-boot-test.py) | [Header checks](../adr/0034-ipv4-headers.md) |
 
 ## Rust and the unsafe boundary
 
