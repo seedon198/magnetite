@@ -7,10 +7,12 @@
 //! own Untyped and with only what it needs, reports that they are running, and
 //! stays. It is the one client of the disk
 //! ([ADR 0031](../../../docs/adr/0031-virtio-blk-server.md)) and of the card
-//! ([ADR 0032](../../../docs/adr/0032-virtio-net-server.md)).
+//! ([ADR 0032](../../../docs/adr/0032-virtio-net-server.md)). A separate
+//! [ARP parser](../../../docs/adr/0033-arp-parser-server.md) checks replies.
 
 use core::fmt::{self, Write};
 
+use arp::protocol::{self as parser, SNAPSHOT_AT};
 use server::{start, Layout, Slots, Syscalls};
 use sys::{kind_code, label, MessageInfo, ObjectKind, Rights, SysError, CONSOLE, UNTYPED};
 use virtio::{net, protocol};
@@ -19,6 +21,7 @@ const DEVMGR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devmgr.elf"));
 const SERIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial.elf"));
 const DISK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/disk.elf"));
 const NET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/net.elf"));
+const ARP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/arp-server.elf"));
 
 /// What one server is built from and spoken to through.
 #[derive(Clone, Copy)]
@@ -83,6 +86,10 @@ const NET_DRIVER: Virtio = virtio_at("net", 0x1041, 28, 0x5f_d000);
 const VIRTIO_VENDOR: u16 = 0x1af4;
 /// A Notification nobody signals, to wait on for good.
 const FOREVER: u64 = 38;
+const PARSER: Server = server_at(39, server::CNODE_SLOTS);
+/// Two capabilities to one private snapshot. Both stay in root.
+const SNAPSHOT: u64 = 45;
+const READ_COPY: u64 = 46;
 /// The servers' frames and page tables: all above the hardware slots.
 const FREE: u64 = 64;
 /// What starts the first sector of the disk the boot tests attach. Only such a
@@ -109,6 +116,8 @@ const DEVMGR_BUDGET: u64 = 80 * 1024;
 const SERIAL_BUDGET: u64 = 64 * 1024;
 /// A virtio driver's, which also pays for its claim and its own memory.
 const VIRTIO_BUDGET: u64 = 128 * 1024;
+/// Includes the frame holding a copy of the incoming header.
+const PARSER_BUDGET: u64 = 72 * 1024;
 
 fn say(args: fmt::Arguments) {
     let mut line = Line {
@@ -148,8 +157,7 @@ fn prepare(server: Server, budget: u64) -> Result<(), SysError> {
 }
 
 /// Build and start the prepared `server` from `image`, with `caps` besides
-/// what every server gets: slot 1 to report on, slot 2 to serve and the
-/// console.
+/// what every server gets: slot 1 to report on and slot 2 to serve.
 fn launch(
     server: Server,
     slots: &mut Slots,
@@ -160,7 +168,6 @@ fn launch(
     let common = [
         (server.ready, 1, Rights::SEND),
         (server.requests, 2, Rights::RECV),
-        (CONSOLE, CONSOLE, Rights::SEND),
     ];
     let n = common.len() + caps.len();
     given[..common.len()].copy_from_slice(&common);
@@ -190,6 +197,7 @@ fn device_manager(slots: &mut Slots) -> Result<(), SysError> {
         slots,
         DEVMGR,
         &[
+            (CONSOLE, CONSOLE, Rights::SEND),
             (sys::DEVICES, 4, Rights::MAP),
             (layout.space, 5, Rights::MAP),
             (layout.cnode, 6, Rights::WRITE),
@@ -213,7 +221,10 @@ fn device_manager(slots: &mut Slots) -> Result<(), SysError> {
 }
 
 fn serial_driver(slots: &mut Slots) -> Result<(), SysError> {
-    let ports = [(sys::COM2, 4, Rights::READ | Rights::WRITE)];
+    let ports = [
+        (CONSOLE, CONSOLE, Rights::SEND),
+        (sys::COM2, 4, Rights::READ | Rights::WRITE),
+    ];
     prepare(SERIAL_DRIVER, SERIAL_BUDGET)?;
     // 1 when it is ready, 2 if the machine has no COM2.
     match launch(SERIAL_DRIVER, slots, SERIAL, &ports)? {
@@ -293,6 +304,7 @@ fn start_virtio(slots: &mut Slots, which: Virtio, image: &[u8]) -> Result<bool, 
     let map = [which.shared, which.shared_at, u64::from(rw.bits())];
     sys::invoke(sys::SPACE, label::ADDRESS_SPACE_MAP_FRAME, &map)?;
     let own = [
+        (CONSOLE, CONSOLE, Rights::SEND),
         (which.device, driver::DEVICE, Rights::MAP | Rights::WRITE),
         (which.config, driver::CONFIG, Rights::READ | Rights::MAP),
         (layout.space, driver::SPACE, Rights::MAP),
@@ -320,7 +332,7 @@ fn disk_driver(slots: &mut Slots) -> Result<(), SysError> {
 
 fn net_driver(slots: &mut Slots) -> Result<(), SysError> {
     if start_virtio(slots, NET_DRIVER, NET)? {
-        use_card()?;
+        use_card(slots)?;
     }
     Ok(())
 }
@@ -343,17 +355,64 @@ fn read_shared<const N: usize>(which: Virtio) -> [u8; N] {
     bytes
 }
 
-fn write_shared(which: Virtio, bytes: &[u8]) {
+fn write_shared(at: u64, bytes: &[u8]) {
     for (i, chunk) in (0u64..).zip(bytes.chunks(4)) {
         let mut word = [0; 4];
         word[..chunk.len()].copy_from_slice(chunk);
-        sys::write_device(which.shared_at + 4 * i, u32::from_le_bytes(word));
+        sys::write_device(at + 4 * i, u32::from_le_bytes(word));
     }
+}
+
+/// Start a worker with just the two IPC capabilities. Only root can call
+/// it, so it can wait for requests while we install the read-only mapping.
+fn start_parser(slots: &mut Slots) -> Result<(), SysError> {
+    prepare(PARSER, PARSER_BUDGET)?;
+    let frame = [kind_code(ObjectKind::Frame), 1, SNAPSHOT];
+    sys::invoke(PARSER.layout.untyped, label::UNTYPED_RETYPE, &frame)?;
+    let read = Rights::READ;
+    let rw = u64::from((read | Rights::WRITE).bits());
+    let copy = [SNAPSHOT, READ_COPY, u64::from((read | Rights::MAP).bits())];
+    sys::invoke(sys::CNODE, label::CNODE_COPY, &copy)?;
+    sys::invoke(
+        sys::SPACE,
+        label::ADDRESS_SPACE_MAP_FRAME,
+        &[SNAPSHOT, SNAPSHOT_AT, rw],
+    )?;
+    if launch(PARSER, slots, ARP, &[])? != 1 {
+        return Err(SysError::InvalidSyscall);
+    }
+    let map = |rights| {
+        sys::invoke(
+            PARSER.layout.space,
+            label::ADDRESS_SPACE_MAP_FRAME,
+            &[READ_COPY, SNAPSHOT_AT, rights],
+        )
+    };
+    if map(rw) != Err(SysError::CapNotPermitted) {
+        return Err(SysError::InvalidSyscall);
+    }
+    map(u64::from(read.bits()))?;
+    Ok(())
+}
+
+/// The driver's page stays private to the driver and root. Keep this copy
+/// stable until the worker replies and accept only its exact reply format.
+fn parse_reply(
+    query: arp::Query,
+    frame: &[u8; arp::FRAME_LEN],
+) -> Result<Option<[u8; 6]>, SysError> {
+    write_shared(SNAPSHOT_AT, frame);
+    let info = MessageInfo::new(parser::PARSE, 3, 0);
+    let reply = sys::call(PARSER.requests, info, parser::request(query), sys::NO_SLOT)?;
+    if reply.info != MessageInfo::new(0, 4, 0) {
+        return Err(SysError::InvalidSyscall);
+    }
+    parser::decode_reply(query, reply.mr).map_err(|_| SysError::InvalidSyscall)
 }
 
 /// Read the card's address and, if it is the test card, ask the gateway for
 /// its address and wait for the answer.
-fn use_card() -> Result<(), SysError> {
+fn use_card(slots: &mut Slots) -> Result<(), SysError> {
     let (outcome, word) = ask(NET_DRIVER, net::protocol::ADDRESS, 0)?;
     if outcome != net::protocol::DONE {
         return Err(SysError::InvalidSyscall);
@@ -369,7 +428,14 @@ fn use_card() -> Result<(), SysError> {
         local_ip: OUR_IP,
         target_ip: GATEWAY_IP,
     };
-    write_shared(NET_DRIVER, &query.request());
+    start_parser(slots)?;
+    // Exercise the ignore path before sending anything on the wire.
+    let request = query.request();
+    if parse_reply(query, &request)?.is_some() {
+        return Err(SysError::InvalidSyscall);
+    }
+    say(format_args!("root: ARP parser isolated"));
+    write_shared(NET_DRIVER.shared_at, &request);
     if ask(NET_DRIVER, net::protocol::SEND, arp::FRAME_LEN as u64)?.0 != net::protocol::DONE {
         return Err(SysError::InvalidSyscall);
     }
@@ -386,7 +452,7 @@ fn use_card() -> Result<(), SysError> {
                     continue;
                 }
                 let frame = read_shared::<{ arp::FRAME_LEN }>(NET_DRIVER);
-                if let Some(gateway) = query.reply(&frame) {
+                if let Some(gateway) = parse_reply(query, &frame)? {
                     say(format_args!("root: gateway MAC {gateway:02x?}"));
                     say(format_args!("root: the network answered"));
                     return Ok(());
@@ -413,9 +479,9 @@ fn use_disk() -> Result<(), SysError> {
     if read_shared::<16>(DISK_DRIVER) != *TEST_DISK {
         return Ok(());
     }
-    write_shared(DISK_DRIVER, WRITTEN);
+    write_shared(DISK_DRIVER.shared_at, WRITTEN);
     done(ask(DISK_DRIVER, protocol::WRITE, 1)?)?;
-    write_shared(DISK_DRIVER, &[0; 16]);
+    write_shared(DISK_DRIVER.shared_at, &[0; 16]);
     done(ask(DISK_DRIVER, protocol::READ, 1)?)?;
     let past = ask(DISK_DRIVER, protocol::READ, capacity)?.0;
     if read_shared::<16>(DISK_DRIVER) != *WRITTEN || past != protocol::OUT_OF_RANGE {

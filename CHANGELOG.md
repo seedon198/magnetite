@@ -45,6 +45,9 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- A separate [ARP parser](docs/adr/0033-arp-parser-server.md) checks the
+  gateway reply in user space. Root gives it a read-only copy of the first
+  42 bytes and keeps the network driver endpoint (#21).
 - The QEMU network check now resolves the gateway MAC with a host-tested
   [ARP library](libs/arp/src/lib.rs) and verifies it against the host's
   Ethernet capture (#21).

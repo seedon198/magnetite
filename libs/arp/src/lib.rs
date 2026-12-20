@@ -6,6 +6,8 @@
 //! ([RFC 826](https://www.rfc-editor.org/rfc/rfc826.html)).
 //! The caller chooses the interface, sends the request and bounds the wait.
 
+pub mod protocol;
+
 #[cfg(test)]
 mod tests;
 
@@ -17,6 +19,10 @@ pub const FRAME_LEN: usize = 14 + 28;
 const HEADER: [u8; 8] = [0x08, 0x06, 0, 1, 0x08, 0, 6, 4];
 const REQUEST: [u8; 2] = 1u16.to_be_bytes();
 const REPLY: [u8; 2] = 2u16.to_be_bytes();
+
+fn unicast(mac: [u8; 6]) -> bool {
+    mac != [0; 6] && mac[0] & 1 == 0
+}
 
 /// One outstanding request for a peer's Ethernet address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +69,6 @@ impl Query {
             return None;
         }
         // The gateway must have a distinct, nonzero, individual address.
-        (sender != self.local_mac && sender != [0; 6] && sender[0] & 1 == 0).then_some(sender)
+        (sender != self.local_mac && unicast(sender)).then_some(sender)
     }
 }
