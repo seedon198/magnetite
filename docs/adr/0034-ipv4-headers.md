@@ -3,6 +3,9 @@
 - **Status:** Accepted
 - **Date:** 2026-12-20
 
+[ADR 0037](0037-udp-delivery.md) adds a separate UDP request after
+the header check and extends the snapshot window to 58 bytes.
+
 ## Context
 
 [ADR 0033](0033-arp-parser-server.md) gives the ARP worker read-only

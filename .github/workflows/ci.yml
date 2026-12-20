@@ -180,6 +180,9 @@ jobs:
       - name: Receive IPv4 headers over a private virtual link
         if: matrix.mode == 'uefi'
         run: ./scripts/boot-test.sh uefi-ipv4
+      - name: Deliver one bounded UDP payload over a private virtual link
+        if: matrix.mode == 'uefi-release'
+        run: ./scripts/boot-test.sh uefi-udp
       - name: Boot with cargo xtask run
         if: matrix.mode == 'xtask'
         run: python3 scripts/xtask-run-test.py

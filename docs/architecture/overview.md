@@ -93,8 +93,13 @@ While waiting for the gateway, root can pass the same worker the first
 34 bytes of an Ethernet frame carrying IPv4. The [worker](../../user/packet/)
 checks the address, checksum, flags and total length against the original
 frame size. Root checks the result and reports at most one valid header.
-No IPv4 payload is copied to the worker or sent in reply.
-[ADR 0034](../adr/0034-ipv4-headers.md) defines the limits and IPC format.
+[ADR 0034](../adr/0034-ipv4-headers.md) defines this first request.
+
+For UDP to port 4242, root checks the saved headers and supplies a second
+snapshot with at most 16 payload bytes. The worker verifies the UDP
+checksum and returns the bytes in two message registers. Root compares
+them with its private copy and consumes at most one datagram. The
+[boot diagnostic](../adr/0037-udp-delivery.md) sends no UDP traffic.
 
 ## Looking up a PCI function
 
@@ -138,7 +143,7 @@ and the [threat model](threat-model.md#device-access).
 | Servers | [Program loader](../../libs/loader/), [server library](../../libs/server/), [programs](../../user/) | [Server startup](../adr/0027-root-server.md) |
 | Devices | [PCI](../../libs/pci/), [IOMMU](../../kernel/src/iommu.rs), [driver setup](../../libs/driver/), [virtio](../../libs/virtio/) | [Device access](threat-model.md#device-access) |
 | Address resolution | [ARP library](../../libs/arp/), [parser server](../../user/packet/) | [Parser isolation](../adr/0033-arp-parser-server.md) |
-| IPv4 headers | [Validator](../../libs/ipv4/), [boot peer](../../scripts/ipv4-boot-test.py) | [Header checks](../adr/0034-ipv4-headers.md) |
+| IPv4 and UDP | [Validator](../../libs/ipv4/), [boot peer](../../scripts/ipv4-boot-test.py) | [Header checks](../adr/0034-ipv4-headers.md), [UDP delivery](../adr/0037-udp-delivery.md) |
 
 ## Rust and the unsafe boundary
 

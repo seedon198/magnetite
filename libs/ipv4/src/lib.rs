@@ -2,11 +2,13 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-//! Validate a fixed snapshot of an untagged Ethernet frame carrying IPv4.
-//! The caller supplies the full frame length separately. No payload bytes
-//! are needed. A valid header does not authenticate the sender.
+//! Validate an untagged Ethernet frame carrying IPv4. The caller supplies
+//! the full frame length separately. Header validation needs only 34 bytes.
+//! A second, bounded snapshot can deliver a small [UDP datagram](udp).
+//! Checksums do not authenticate the sender.
 
 pub mod protocol;
+pub mod udp;
 
 #[cfg(test)]
 mod tests;
@@ -88,7 +90,7 @@ impl Query {
             || fragment & !0x4000 != 0
             || ip[8] == 0
             || ip[16..] != self.local_ip
-            || !checksum_valid(ip)
+            || !checksum_valid(word_sum(ip))
         {
             return None;
         }
@@ -101,13 +103,23 @@ impl Query {
     }
 }
 
-// One's-complement sum of the ten network-order words, including the
-// checksum. Two folds cover the initial carry and any carry it creates.
-fn checksum_valid(ip: &[u8; IPV4_LEN]) -> bool {
+// Sum network-order words, treating an odd last byte as the high byte
+// of a zero-padded word. Only fixed headers and bounded UDP data reach here.
+fn word_sum(bytes: &[u8]) -> u32 {
+    let (words, tail) = bytes.as_chunks::<2>();
     let mut sum = 0u32;
-    for &word in ip.as_chunks::<2>().0 {
+    for &word in words {
         sum += u32::from(u16::from_be_bytes(word));
     }
+    if let [last] = tail {
+        sum += u32::from(*last) << 8;
+    }
+    sum
+}
+
+// The one's-complement sum includes the received checksum. Two folds
+// cover the initial carry and any carry it creates.
+fn checksum_valid(mut sum: u32) -> bool {
     sum = (sum & 0xffff) + (sum >> 16);
     (sum & 0xffff) + (sum >> 16) == 0xffff
 }

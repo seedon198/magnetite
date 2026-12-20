@@ -32,13 +32,13 @@
 # its second sector, which is checked in the image file; where they are not,
 # the image must be untouched (ADR 0031).
 #
-# The same modes attach a virtio network card. uefi-ipv4 uses a private
-# socket pair to supply IPv4 frames. The other modes use QEMU user networking.
+# The same modes attach a virtio network card. uefi-ipv4 and uefi-udp use
+# a private socket pair. The other modes use QEMU user networking.
 # Only a confined card with the test MAC should trigger the gateway check (ADR
 # 0032). In `uefi-other-mac` the driver must report the alternate address
 # and the packet capture must stay empty.
 #
-# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-ipv4|uefi-other-mac|uefi-noiommu|uefi-nointremap>
+# Usage: scripts/boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-ipv4|uefi-udp|uefi-other-mac|uefi-noiommu|uefi-nointremap>
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -147,9 +147,10 @@ if [[ "$MODE" != uefi-nopit ]]; then
         mac=52:54:00:4d:41:48
         # Keep QEMU's unsolicited IPv6 router advertisements out of this capture.
         netdev+=,ipv6=off
-    elif [[ "$MODE" == uefi-ipv4 ]]; then
+    elif [[ "$MODE" == uefi-ipv4 || "$MODE" == uefi-udp ]]; then
         netdev=socket,id=net0
         qemu=(python3 -I scripts/ipv4-boot-test.py)
+        if [[ "$MODE" == uefi-udp ]]; then qemu+=(--udp); fi
     fi
     # No option ROM: firmware need not boot from it.
     qemu_args+=(-netdev "$netdev"
@@ -186,6 +187,8 @@ case "$MODE" in
             )
             if [[ "$MODE" == uefi-ipv4 ]]; then
                 ARPS='ipv4'
+            elif [[ "$MODE" == uefi-udp ]]; then
+                ARPS='udp'
             else
                 ARPS='exchange'
             fi
@@ -197,7 +200,7 @@ case "$MODE" in
     bios)
         qemu_args+=(-boot d)
         ;;
-    uefi | uefi-nopit | uefi-many-pci | uefi-ipv4 | uefi-other-mac | uefi-noiommu | uefi-nointremap)
+    uefi | uefi-nopit | uefi-many-pci | uefi-ipv4 | uefi-udp | uefi-other-mac | uefi-noiommu | uefi-nointremap)
         ovmf=""
         for cand in \
             /usr/share/OVMF/OVMF_CODE_4M.fd \
@@ -220,7 +223,7 @@ case "$MODE" in
         qemu_args+=(-drive "if=pflash,unit=0,format=raw,file=${ovmf},readonly=on")
         ;;
     *)
-        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-ipv4|uefi-other-mac|uefi-noiommu|uefi-nointremap>" >&2
+        echo "usage: boot-test.sh <bios|uefi|uefi-nopit|uefi-many-pci|uefi-ipv4|uefi-udp|uefi-other-mac|uefi-noiommu|uefi-nointremap>" >&2
         exit 2
         ;;
 esac
@@ -278,7 +281,7 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
                 exit 1
             fi
         fi
-        if [[ "$ARPS" != exchange && "$ARPS" != ipv4 ]] && grep -aqE '^\[INFO\] console\[2\]: root: (ARP parser isolated|IPv4 from |the network answered|gateway MAC)' "$LOG"; then
+        if [[ "$ARPS" != exchange && "$ARPS" != ipv4 && "$ARPS" != udp ]] && grep -aqE '^\[INFO\] console\[2\]: root: (ARP parser isolated|IPv4 from |UDP port |the network answered|gateway MAC)' "$LOG"; then
             echo "boot-test[$MODE]: FAIL - unexpected gateway check without the test card" >&2
             exit 1
         fi

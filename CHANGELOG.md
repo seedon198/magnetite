@@ -45,6 +45,9 @@ All notable changes are documented here. The format follows
 
 ### Added
 
+- The packet server can deliver [one UDP payload](docs/adr/0037-udp-delivery.md)
+  of up to 16 bytes during the gateway check. A private QEMU link tests
+  five rejected datagrams followed by a valid delivery and ARP reply (#21).
 - [Timed IPC calls](docs/adr/0036-bounded-ipc-calls.md) share one tick
   budget between delivery and reply. Root uses them for its service
   calls when the periodic timer is available (#206).
@@ -52,8 +55,8 @@ All notable changes are documented here. The format follows
   single message-signalled interrupt to a private Notification, revokes
   it and verifies that the next interrupt is blocked (#211).
 - The [isolated packet server](docs/adr/0034-ipv4-headers.md) checks IPv4
-  headers during the QEMU gateway exchange without receiving a payload
-  or any device capability. A private virtual link exercises valid and
+  headers during the QEMU gateway exchange using only a 34-byte snapshot
+  for the header check. A private virtual link exercises valid and
   invalid frames in CI (#21).
 - A QEMU boot test verifies that a working card with a different MAC
   address stays silent. The test checks the reported address, parser

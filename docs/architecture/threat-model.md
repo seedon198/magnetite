@@ -123,10 +123,14 @@ Root treats both the incoming Ethernet frame and the
 untrusted. It checks the driver-reported length before copying the ARP
 header (42 bytes) or [IPv4 header](../adr/0034-ipv4-headers.md) (34 bytes
 including Ethernet) to a dedicated page outside the driver's mappings.
-Root clears the unused tail on IPv4 requests and checks that any reported
-datagram fits the received frame. No IP payload is needed. The parser can read
-that page but cannot change it. Root waits for a reply before updating it.
-An untrusted driver could supply inconsistent bytes during the copy.
+Before exposing [UDP data](../adr/0037-udp-delivery.md), root rechecks the
+saved IPv4 header, the port, both lengths and the presence of a checksum.
+A second snapshot contains up to 58 bytes, excluding Ethernet padding.
+The parser can read the page but cannot change it. Root clears the window
+after each completed call and abandons it on timeout. An untrusted driver
+could supply inconsistent bytes during the copy. Root compares the returned
+payload and sender with the saved bytes. A compromised parser can still
+lie about the checksum. The data confers no authority.
 
 The parser can signal readiness and answer calls on a private endpoint.
 It has no console, device, driver endpoint or mapping capabilities. At
