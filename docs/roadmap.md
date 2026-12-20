@@ -161,5 +161,6 @@ the capability core, self-hosting.
 - [x] `cargo clippy -D warnings`, `cargo deny`, `cargo audit` in CI
 - [ ] Miri on host-testable crates; fuzzing on all parsers
 - [x] W^X, NX, KASLR, SMEP/SMAP, guard pages
-- [ ] Stack probes; a guard page on the boot stack (#66)
+- [x] [Guarded boot thread stack and inline stack probes](architecture/memory-management.md#6-stack-guards-and-probes)
+  with CI checks on debug and release kernels (#66, #210)
 - [ ] Documented, minimal TCB; each privileged addition reviewed against the threat model (ongoing)

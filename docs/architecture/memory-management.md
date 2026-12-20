@@ -110,12 +110,27 @@ user-accessible pages; SMAP stops it reading them without an explicit
 `stac`/`clac` window. Safe to enable now (no user mappings exist); deliberate
 user-memory access in M4 will bracket with `stac`/`clac`.
 
-## 6. Stack guard pages - `hal::gdt` + `kmain`
+## 6. Stack guards and probes
 
-Each HAL-owned stack (the #DF / NMI / #MC IST stacks and `rsp0`) is laid out with
-a page-aligned **guard page** below it, which the kernel unmaps. A stack
-overflow runs off the bottom into the unmapped guard and faults, instead of
-silently corrupting the neighboring stack ([ADR 0013](../adr/0013-kernel-heap.md)).
+The kernel unmaps a 4 KiB **guard page** below each HAL interrupt stack
+and the initial `rsp0` stack ([ADR 0013](../adr/0013-kernel-heap.md)).
+Each 16 KiB stack in the [kernel stack window](memory-layout.md) also has
+a guard. Early boot runs on Limine's unguarded stack. After setting up
+its own page tables, the boot thread switches to a guarded stack before
+reclaiming bootloader memory (#66).
+
+A large frame could skip the guard in one adjustment. The pinned Rust
+target `x86_64-unknown-none` emits inline probes that touch the stack after
+each 4 KiB step. A touch inside the guard faults.
+
+CI [checks the linked kernel](../../scripts/check-stack-probes.py) in
+debug and release builds (#210). It rejects fixed stack decrements over
+4 KiB and requires LLVM's probe store immediately after a full-page step.
+The check also compiles a two-page example and tests missing probes. It
+covers the pinned compiler's allocation patterns. It does not measure
+total stack use across calls or validate handwritten stack switches.
+To repeat the check after `cargo xtask iso`, run
+`python3 scripts/check-stack-probes.py build/iso_root/boot/kernel`.
 
 ## 7. Kernel heap - `hal::heap`
 
