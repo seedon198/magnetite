@@ -37,12 +37,18 @@ The kernel runs the [boot checks](../../user/checks/src/main.rs), reclaims
 their resources and starts the [root server](../../user/root/src/main.rs).
 The root server starts the device manager and the drivers for available
 devices. It reports `root: servers running` to the console, then waits.
-A server that faults stays down. During [startup](../adr/0027-root-server.md)
-root gives each call to the device manager, drivers and packet server a
+During [startup](../adr/0027-root-server.md), root gives each call to
+the device manager, drivers and packet server a
 [200-tick budget](../adr/0036-bounded-ipc-calls.md), about two seconds at
 100 Hz. A timeout ends startup. On machines without the periodic timer
 these calls use the original blocking operation. Waiting on a server's
 startup Notification is separate from an endpoint call.
+
+The [serial driver](../adr/0038-serial-driver-recovery.md) reports
+readiness through its first endpoint call. If it exits after accepting
+this probe, root removes the driver's COM2 access, reclaims its memory
+and starts it once more. Root never retries a write. Other server faults
+still leave the service down.
 
 ## How a disk read works
 

@@ -129,8 +129,10 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
 - [x] Bound [register-only IPC calls](adr/0036-bounded-ipc-calls.md)
   across delivery and reply. Test late replies, queue cleanup and the
   cooperative fallback (#206).
-- [ ] Define how to report server faults and restart a failed driver
-  without reusing its active device or buffers (#207).
+- [x] Recover from a [serial driver exit](adr/0038-serial-driver-recovery.md)
+  during the probe, reclaim its resources and initialize COM2 again.
+- [ ] Detect faults outside a call and define safe device reset and DMA
+  teardown before restarting disk or network drivers (#207).
 - [x] Boot the developer command headlessly in CI, including KVM when
   available (#212).
 - [x] Deliver a [test interrupt](adr/0035-device-interrupts.md) to a single

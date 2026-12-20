@@ -8,6 +8,7 @@ fn main() {
         ("MAGNETITE_HELLO", "hello.elf"),
         ("MAGNETITE_DEVMGR", "devmgr.elf"),
         ("MAGNETITE_SERIAL", "serial.elf"),
+        ("MAGNETITE_SERIAL_FAULT", "serial-fault.elf"),
     ] {
         println!("cargo:rerun-if-env-changed={variable}");
         let image = match std::env::var_os(variable) {

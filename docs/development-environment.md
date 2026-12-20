@@ -134,6 +134,14 @@ writable mapping and the parser ignored a request presented as a reply.
 Modes without the test card must omit this marker. The no-PIT test
 exercises startup without a calibrated timer.
 
+Every mode checks [serial driver recovery](adr/0038-serial-driver-recovery.md).
+Expect one user page fault at `0x207000` during the checks task. The
+replacement driver sends `serial: checks line` once. Root's driver then
+sends `serial: hello from user space` once. The second serial log is
+`build/serial-<mode>-com2.log`. In `uefi-no-com2`, QEMU omits that port.
+Both tasks must report its absence, leave the output empty and finish
+boot. This mode still checks the disk and network.
+
 The `uefi-other-mac` test changes the last byte of the MAC address from
 `47` to `48`. Root must claim the card and log the new address without starting
 the [gateway check](architecture/overview.md#checking-the-gateway-in-qemu).
@@ -162,6 +170,7 @@ scripts/boot-test.sh uefi-other-mac
 scripts/boot-test.sh uefi-ipv4
 scripts/boot-test.sh uefi-udp
 scripts/boot-test.sh uefi-nopit
+scripts/boot-test.sh uefi-no-com2
 ```
 
 ## Debugging

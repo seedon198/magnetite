@@ -82,7 +82,7 @@ What works on `main` today, verified on every boot in QEMU:
 | **Threads and IPC** | Context switching, LAPIC-timer preemption, ring-3 entry and a `syscall`/`sysret` boundary; synchronous IPC with badges, capability transfer under `GRANT` and optional [timeouts](docs/adr/0036-bounded-ipc-calls.md) for register-only calls |
 | **Revoke** | Every capability records where it was derived from; revoking takes back everything derived, and a task is reaped that way ([ADR 0020](docs/adr/0020-capability-derivation-and-revoke.md)) |
 | **Device confinement** | Intel IOMMU: all DMA and device interrupts blocked by default; a claimed device reaches only the memory its driver maps ([ADR 0028](docs/adr/0028-iommu-default-deny.md), [0029](docs/adr/0029-interrupt-remapping.md), [0030](docs/adr/0030-pci-device-capability.md)) |
-| **User-space servers** | A root server, an [isolated ARP, IPv4 and UDP parser](docs/adr/0037-udp-delivery.md), a PCI device manager, and serial, [virtio disk](docs/adr/0031-virtio-blk-server.md) and [virtio network](docs/adr/0032-virtio-net-server.md) drivers, all in ring 3 |
+| **User-space servers** | A root server, an [isolated ARP, IPv4 and UDP parser](docs/adr/0037-udp-delivery.md), a PCI device manager, and [serial](docs/adr/0038-serial-driver-recovery.md), [virtio disk](docs/adr/0031-virtio-blk-server.md) and [virtio network](docs/adr/0032-virtio-net-server.md) drivers, all in ring 3 |
 | **Diagnostics** | Exception register dumps, page-fault classification (guard page, heap, text, direct map), backtraces |
 | **Testable core** | Policy and protocol logic lives in pure `no_std` crates (such as `capability`, `sched`, `loader`, `pci` and `virtio`) that are unit-tested on the host |
 
@@ -98,6 +98,9 @@ What works on `main` today, verified on every boot in QEMU:
   headers and can deliver [one small UDP payload](docs/adr/0037-udp-delivery.md)
   during that exchange. Sockets, UDP transmit, TCP and IPv6 remain on
   the roadmap.
+- **Service recovery.** Root can restart the serial driver once if it
+  exits during the startup probe. Ongoing supervision and recovery of
+  drivers that use DMA remain open.
 - **Filesystems.** The disk driver reads and writes single sectors.
 - **Security tooling** and the scripting runtime (milestone M7).
 

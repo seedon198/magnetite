@@ -82,6 +82,9 @@ fn wait<R: Registers>(r: &mut R, bit: u8) -> Result<(), Error<R::Error>> {
 /// # Errors
 /// [`Error::Absent`] if the test byte does not come back.
 pub fn init<R: Registers>(r: &mut R) -> Result<(), Error<R::Error>> {
+    // A previous driver may have left the divisor latch set. Restore
+    // access to the interrupt-enable register before clearing it.
+    set(r, LINE, FORMAT)?;
     set(r, INTERRUPTS, 0)?;
     set(r, LINE, DIVISOR_LATCH)?;
     set(r, DATA, 1)?;

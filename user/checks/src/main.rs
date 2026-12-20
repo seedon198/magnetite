@@ -464,6 +464,7 @@ fn task_checks() -> bool {
 const HELLO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
 const DEVMGR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devmgr.elf"));
 const SERIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial.elf"));
+const SERIAL_FAULT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial-fault.elf"));
 
 /// Slots for it: its Untyped, CNode, space, Thread and the Notification it
 /// signals; its frames and tables take the slots from `H_FREE` on.
@@ -511,18 +512,27 @@ fn program_budget() -> bool {
     check("split 80 KiB for a program", split, Ok(()))
 }
 
+const PROGRAM: Layout = Layout {
+    untyped: H_BUDGET,
+    cnode: H_CNODE,
+    space: H_SPACE,
+    thread: H_THREAD,
+    slots: server::CNODE_SLOTS,
+};
+
 /// Build the program in `image` from the program Untyped and start it.
 fn start(image: &[u8], caps: &[(u64, u64, sys::Rights)]) -> bool {
     let mut slots = Slots::new(H_FREE, sys::ROOT_SLOTS);
-    let layout = Layout {
-        untyped: H_BUDGET,
-        cnode: H_CNODE,
-        space: H_SPACE,
-        thread: H_THREAD,
-        slots: server::CNODE_SLOTS,
-    };
     let kernel = &mut Syscalls;
-    let started = server::start(kernel, &mut slots, layout, sys::SPACE, FILL_AT, image, caps);
+    let started = server::start(
+        kernel,
+        &mut slots,
+        PROGRAM,
+        sys::SPACE,
+        FILL_AT,
+        image,
+        caps,
+    );
     let started = started.map_err(|e| {
         say(format_args!("checks: start: {e:?}"));
         SysError::InvalidSyscall
@@ -623,61 +633,51 @@ fn ask_for_devices(count: u64) -> bool {
     ok
 }
 
-/// The serial driver (ADR 0026): given COM2's ports and an endpoint, it
-/// sends a line on COM2, and stops when revoked.
+/// The serial driver (ADR 0038). The first image faults after taking the
+/// probe. The replacement must reuse the revoked budget and send once.
 fn serial_checks() -> bool {
-    let endpoint = [kind_code(ObjectKind::Endpoint), 1, H_SERVE];
-    let made = sys::invoke(UNTYPED, label::UNTYPED_RETYPE, &endpoint);
-    let mut ok = check("an endpoint for the serial driver", made, Ok(()));
-    let started = start(
-        SERIAL,
-        &[
-            (H_DONE, 1, sys::Rights::SEND),
-            (H_SERVE, 2, sys::Rights::RECV),
-            (CONSOLE, CONSOLE, sys::Rights::SEND),
-            (sys::COM2, 4, sys::Rights::READ | sys::Rights::WRITE),
-        ],
-    );
-    ok &= started;
-    if started {
-        // 1 when it is ready, 2 if the machine has no COM2.
-        match sys::wait(H_DONE) {
-            Ok(2) => say(format_args!("checks: no COM2; the serial driver left")),
-            ready => ok &= send_through_driver(ready),
-        }
-        settle();
-    }
-    ok & stop_program()
-}
-
-/// Send a line through the serial driver, then take its endpoint.
-fn send_through_driver(ready: Result<u64, SysError>) -> bool {
-    let ready = ready.and_then(|bits| match bits {
-        1 => Ok(()),
-        _ => Err(SysError::InvalidSyscall),
-    });
-    let mut ok = check("the serial driver is ready", ready, Ok(()));
-    if !ok {
+    let driver = server::serial::Driver {
+        layout: PROGRAM,
+        requests: H_SERVE,
+        fill_at: FILL_AT,
+        stopped: Some(H_DONE),
+    };
+    let mut slots = Slots::new(H_FREE, sys::ROOT_SLOTS);
+    let available = driver
+        .start(&mut Syscalls, &mut slots, SERIAL_FAULT, SERIAL)
+        .and_then(|s| {
+            if s.restarted {
+                Ok(s.available)
+            } else {
+                Err(SysError::InvalidSyscall)
+            }
+        });
+    if !check(
+        "restart the serial driver after PeerExited",
+        available,
+        Ok(()),
+    ) {
         return false;
     }
-    let line = b"serial: checks line\n";
-    let mut mr = [0u64; 4];
-    for (i, b) in line.iter().enumerate() {
-        mr[i / 8] |= u64::from(*b) << (8 * (i % 8));
+    if available == Ok(false) {
+        say(format_args!("checks: no COM2; the serial driver left"));
+        return true;
     }
-    let info = MessageInfo::new(line.len() as u32, 4, 0);
-    let sent = sys::call(H_SERVE, info, mr, sys::NO_SLOT).and_then(|r| {
-        match r.mr[0] == line.len() as u64 {
-            true => Ok(()),
-            false => Err(SysError::InvalidSyscall),
-        }
-    });
-    ok &= check("send a line through it", sent, Ok(()));
+    if !check(
+        "send a line through the replacement",
+        driver.write(&mut Syscalls, b"serial: checks line\n"),
+        Ok(()),
+    ) {
+        return false;
+    }
     let taken = sys::revoke(sys::CNODE, H_SERVE)
         .and_then(|()| sys::invoke(sys::CNODE, label::CNODE_DELETE, &[H_SERVE]).map(|_| ()));
-    ok &= check("take its endpoint", taken, Ok(()));
-    ok &= bits("its loop ended with Revoked", H_DONE, 0x100);
-    ok
+    if !check("take its endpoint", taken, Ok(())) {
+        return false;
+    }
+    let ok = bits("its loop ended with Revoked", H_DONE, 0x100);
+    settle();
+    ok & stop_program()
 }
 
 /// A free slot for a copy of the port capability.
