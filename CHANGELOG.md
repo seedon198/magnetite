@@ -27,11 +27,18 @@ All notable changes are documented here. The format follows
 
 ### Fixed
 
+- The device manager now answers queries for every PCI function it finds.
+  The root server can start disk and network drivers beyond the first 32
+  functions. It detects an unavailable inventory during startup (#205).
+- The kernel gives the root server 10 seconds to report when the timer
+  runs. Without a timer it checks whether any other thread can run (#204).
 - A first program could run before it had been given all its capabilities,
   failing about one boot in a hundred.
 
 ### Added
 
+- QEMU regression tests for a crowded PCI bus and the actual
+  `cargo xtask run` command. CI also tries `--kvm` on runners with KVM (#212).
 - **A network driver in user space**
   ([ADR 0032](docs/adr/0032-virtio-net-server.md)): a virtio-net server that
   sends and receives Ethernet frames by polling. The boot tests have it ask
