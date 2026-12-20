@@ -30,10 +30,30 @@ def frames(data):
         at += length
 
 
+def check_ipv4(records, serial):
+    """The private link carries one ARP request, five test frames and one reply."""
+    if len(records) != 7 or not records[0].startswith(REQUEST):
+        sys.exit("boot-test: unexpected traffic on the private IPv4 link")
+    for frame, protocol in zip(records[1:6], range(249, 254)):
+        size = 33 if protocol == 249 else 60
+        if (len(frame) != size or frame[:6] != CARD or frame[12:14] != b"\x08\x00"
+                or frame[23] != protocol):
+            sys.exit(f"boot-test: missing IPv4 fixture for protocol {protocol}")
+    prefix = "[INFO] console[2]: root: IPv4 from "
+    reports = [line for line in serial if line.startswith(prefix)]
+    if reports != [prefix + "10.0.2.2 protocol 253 length 24"]:
+        sys.exit(f"boot-test: unexpected IPv4 reports {reports!r}")
+
+
 def check(capture, serial, expected):
     requested = False
     answered = False
-    for frame in frames(capture):
+    records = frames(capture)
+    if expected == "ipv4":
+        records = list(records)
+        check_ipv4(records, serial)
+        expected = "exchange"
+    for frame in records:
         if expected == "silent":
             sys.exit("boot-test: unexpected Ethernet traffic on the non-test interface")
         if frame[12:14] != b"\x08\x06":
@@ -57,6 +77,6 @@ def check(capture, serial, expected):
 
 if __name__ == "__main__":
     capture, log, expected = sys.argv[1:]
-    if expected not in ("exchange", "none", "silent"):
-        sys.exit("usage: check-boot-arp.py <capture> <serial log> <exchange|none|silent>")
+    if expected not in ("exchange", "none", "silent", "ipv4"):
+        sys.exit("usage: check-boot-arp.py <capture> <serial log> <exchange|none|silent|ipv4>")
     check(Path(capture).read_bytes(), Path(log).read_text(errors="replace").splitlines(), expected)

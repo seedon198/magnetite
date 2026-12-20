@@ -117,8 +117,11 @@ no capability that allows DMA may be given out.
 
 Root treats both the incoming Ethernet frame and the
 [parser's reply](../adr/0033-arp-parser-server.md#ipc-contract) as
-untrusted. It checks the driver-reported length before copying 42 bytes
-to a dedicated page outside the driver's mappings. The parser can read
+untrusted. It checks the driver-reported length before copying the ARP
+header (42 bytes) or [IPv4 header](../adr/0034-ipv4-headers.md) (34 bytes
+including Ethernet) to a dedicated page outside the driver's mappings.
+Root clears the unused tail on IPv4 requests and checks that any reported
+datagram fits the received frame. No IP payload is needed. The parser can read
 that page but cannot change it. Root waits for a reply before updating it.
 An untrusted driver could supply inconsistent bytes during the copy.
 

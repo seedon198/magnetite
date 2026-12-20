@@ -3,10 +3,12 @@
 #![forbid(unsafe_code)]
 
 //! A parser for one read-only snapshot at a time
-//! ([ADR 0033](../../../docs/adr/0033-arp-parser-server.md)). Root owns all
+//! ([ARP](../../../docs/adr/0033-arp-parser-server.md) and
+//! [IPv4](../../../docs/adr/0034-ipv4-headers.md)). Root owns all
 //! network I/O and supplies the expected addresses in a synchronous IPC call.
 
-use arp::protocol::{self, SNAPSHOT_AT};
+use arp::protocol::{self as arp_ipc, SNAPSHOT_AT};
+use ipv4::protocol as ip_ipc;
 use server::{serve, Port, Reply, Request};
 use sys::{label, MessageInfo, SysError};
 
@@ -27,9 +29,9 @@ fn unused_slots_empty() -> bool {
 }
 
 /// The mapping exists by the time root makes the first parse request.
-/// Read the final two bytes separately so the copy covers exactly 42 bytes.
-fn snapshot() -> [u8; arp::FRAME_LEN] {
-    let mut frame = [0; arp::FRAME_LEN];
+/// Both supported headers end with a two-byte access.
+fn snapshot<const N: usize>() -> [u8; N] {
+    let mut frame = [0; N];
     for (i, chunk) in (0u64..).zip(frame.chunks_mut(4)) {
         let at = SNAPSHOT_AT + 4 * i;
         let word = if chunk.len() == 4 {
@@ -43,13 +45,28 @@ fn snapshot() -> [u8; arp::FRAME_LEN] {
 }
 
 fn parse(request: &Request) -> Reply {
-    if request.badge != 0 || request.info != MessageInfo::new(protocol::PARSE, 3, 0) {
-        return Reply::words(protocol::MALFORMED);
+    let invalid = Reply::words(arp_ipc::MALFORMED);
+    let op = request.info.label();
+    if request.badge != 0 || request.info != MessageInfo::new(op, 3, 0) {
+        return invalid;
     }
-    let Ok(query) = protocol::decode_request(request.mr) else {
-        return Reply::words(protocol::MALFORMED);
-    };
-    Reply::words(protocol::reply(query.reply(&snapshot())))
+    match op {
+        arp_ipc::PARSE => {
+            let Ok(query) = arp_ipc::decode_request(request.mr) else {
+                return invalid;
+            };
+            Reply::words(arp_ipc::reply(
+                query.reply(&snapshot::<{ arp::FRAME_LEN }>()),
+            ))
+        }
+        ip_ipc::PARSE => {
+            let Ok(query) = ip_ipc::decode_request(request.mr) else {
+                return Reply::words(ip_ipc::MALFORMED);
+            };
+            Reply::words(ip_ipc::reply(query.parse(&snapshot())))
+        }
+        _ => invalid,
+    }
 }
 
 fn main() -> ! {

@@ -25,7 +25,7 @@ for limiting what the code that parses it can reach.
 
 ## Decision
 
-Use option 3. Root starts [`user/arp`](../../user/arp/src/main.rs) only
+Use option 3. Root starts [`user/packet`](../../user/packet/src/main.rs) only
 after the card reports the QEMU test MAC address. Root builds the outbound
 request and keeps the network endpoint. The parser runs in its own
 address space with two capabilities.
@@ -42,10 +42,12 @@ verifies that the kernel refuses a writable mapping with that capability,
 then maps the page read-only into the parser. Neither the driver nor the
 device has access to this page.
 
-Root checks the driver-reported length against the Ethernet frame limits
+For ARP, root checks the driver-reported length against the Ethernet frame limits
 and skips frames shorter than 42 bytes. It copies the 14-byte Ethernet
 header and the following 28 bytes into the parser's page. It waits for
 the synchronous reply before reusing the page.
+
+[ADR 0034](0034-ipv4-headers.md) adds a second label for fixed IPv4 headers.
 
 ### IPC contract
 

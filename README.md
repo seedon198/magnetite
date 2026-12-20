@@ -82,7 +82,7 @@ What works on `main` today, verified on every boot in QEMU:
 | **Threads and IPC** | Context switching, LAPIC-timer preemption, ring-3 entry and a `syscall`/`sysret` boundary; blocking synchronous IPC with badges and capability transfer under `GRANT` |
 | **Revoke** | Every capability records where it was derived from; revoking takes back everything derived, and a task is reaped that way ([ADR 0020](docs/adr/0020-capability-derivation-and-revoke.md)) |
 | **Device confinement** | Intel IOMMU: all DMA and device interrupts blocked by default; a claimed device reaches only the memory its driver maps ([ADR 0028](docs/adr/0028-iommu-default-deny.md), [0029](docs/adr/0029-interrupt-remapping.md), [0030](docs/adr/0030-pci-device-capability.md)) |
-| **User-space servers** | A root server, an [isolated ARP parser](docs/adr/0033-arp-parser-server.md), a PCI device manager, and serial, [virtio disk](docs/adr/0031-virtio-blk-server.md) and [virtio network](docs/adr/0032-virtio-net-server.md) drivers, all in ring 3 |
+| **User-space servers** | A root server, an [isolated ARP and IPv4 parser](docs/adr/0034-ipv4-headers.md), a PCI device manager, and serial, [virtio disk](docs/adr/0031-virtio-blk-server.md) and [virtio network](docs/adr/0032-virtio-net-server.md) drivers, all in ring 3 |
 | **Diagnostics** | Exception register dumps, page-fault classification (guard page, heap, text, direct map), backtraces |
 | **Testable core** | Policy and protocol logic lives in pure `no_std` crates (such as `capability`, `sched`, `loader`, `pci` and `virtio`) that are unit-tested on the host |
 
@@ -92,8 +92,9 @@ What works on `main` today, verified on every boot in QEMU:
 - **Device interrupts.** All are blocked, so drivers poll.
 - **A network stack.** The driver moves Ethernet frames. A bounded
   [ARP check](docs/architecture/overview.md#checking-the-gateway-in-qemu)
-  resolves the QEMU gateway at boot. The parser reads a copy of each
-  candidate header and holds no device capabilities.
+  resolves the QEMU gateway at boot. A separate server checks IPv4
+  headers during that exchange. Payload delivery and transport protocols
+  remain on the roadmap.
 - **Filesystems.** The disk driver reads and writes single sectors.
 - **Security tooling** and the scripting runtime (milestone M7).
 
@@ -219,6 +220,7 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── uart/          # 16550 serial driver logic
 │   ├── vtd/           # Intel VT-d register encodings
 │   ├── arp/           # Ethernet/IPv4 ARP request and reply checks
+│   ├── ipv4/          # bounded IPv4 header validation and IPC
 │   ├── virtio/        # virtio disk and network driver logic
 │   ├── driver/        # what the virtio driver servers share (system calls)
 │   ├── loader/        # which pages a program needs
@@ -228,7 +230,7 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── frame-alloc/   # physical frame allocator
 │   ├── page-table/    # page-table logic
 │   └── boot-info/     # bootloader-independent boot information
-├── user/        # ring-3 programs: root, device manager, drivers, ARP parser, checks
+├── user/        # ring-3 programs: root, device manager, drivers, packet parser, checks
 ├── xtask/       # build, ISO, run and debug automation (cargo xtask ...)
 ├── boot/        # Limine configuration
 ├── scripts/     # CI boot test, unsafe audit

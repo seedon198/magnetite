@@ -141,10 +141,19 @@ This mode disables IPv6 on QEMU's user network to avoid
 unsolicited router advertisements. The capture must have a valid Ethernet
 pcap header and zero frames.
 
+The `uefi-ipv4` test connects the virtual NIC to a
+[private peer](../scripts/ipv4-boot-test.py) over a local socket pair.
+No listener or external interface is needed. The peer sends four invalid
+frames and one valid IPv4 frame before the ARP reply. The capture must
+contain exactly seven frames including the guest's ARP request. The
+only IPv4 report should be `root: IPv4 from 10.0.2.2 protocol 253 length 24`.
+See [ADR 0034](adr/0034-ipv4-headers.md) for the header checks.
+
 ```sh
 cargo xtask iso
 scripts/boot-test.sh uefi-many-pci
 scripts/boot-test.sh uefi-other-mac
+scripts/boot-test.sh uefi-ipv4
 scripts/boot-test.sh uefi-nopit
 ```
 

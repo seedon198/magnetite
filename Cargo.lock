@@ -60,6 +60,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ipv4"
+version = "0.0.1"
+
+[[package]]
 name = "kernel"
 version = "0.0.1"
 dependencies = [
@@ -124,15 +128,6 @@ name = "uart"
 version = "0.0.1"
 
 [[package]]
-name = "user-arp"
-version = "0.0.1"
-dependencies = [
- "arp",
- "server",
- "sys",
-]
-
-[[package]]
 name = "user-checks"
 version = "0.0.1"
 dependencies = [
@@ -186,11 +181,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "user-packet"
+version = "0.0.1"
+dependencies = [
+ "arp",
+ "ipv4",
+ "server",
+ "sys",
+]
+
+[[package]]
 name = "user-root"
 version = "0.0.1"
 dependencies = [
  "arp",
  "driver",
+ "ipv4",
  "pci",
  "server",
  "sys",
