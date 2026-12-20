@@ -147,7 +147,7 @@ case "$MODE" in
             '^\[INFO\] console\[2\]: root: the disk cannot be claimed'
             '^\[INFO\] console\[2\]: root: the net cannot be claimed'
         )
-        ARPS='none' 
+        ARPS='none'
         ;;
     *)
         WRITTEN=written-by-root
@@ -155,7 +155,7 @@ case "$MODE" in
             '^\[INFO\] console\[2\]: root: the disk reads and writes'
             '^\[INFO\] console\[2\]: root: the network answered'
         )
-        ARPS='request reply' 
+        ARPS='exchange'
         ;;
 esac
 
@@ -240,28 +240,7 @@ for ((i = 0; i < TIMEOUT_SECS * 2; i++)); do
             fi
         fi
         if [[ -n "$ARPS" ]]; then
-            # What crossed the wire from or to the address the checks use.
-            seen="$(python3 -I - "$CAPTURE" <<'PY'
-import struct, sys
-data = open(sys.argv[1], "rb").read()
-at, seen = 24, set()
-ours = bytes([10, 0, 2, 77])
-while at + 16 <= len(data):
-    n = struct.unpack_from("<I", data, at + 8)[0]
-    f = data[at + 16:at + 16 + n]
-    at += 16 + n
-    if len(f) >= 42 and f[12:14] == b"\x08\x06":
-        if f[20:22] == b"\x00\x01" and f[28:32] == ours:
-            seen.add("request")
-        if f[20:22] == b"\x00\x02" and f[38:42] == ours:
-            seen.add("reply")
-print(" ".join(w for w in ("request", "reply") if w in seen) or "none")
-PY
-)"
-            if [[ "$seen" != "$ARPS" ]]; then
-                echo "boot-test[$MODE]: FAIL - the capture shows '$seen', not '$ARPS'" >&2
-                exit 1
-            fi
+            python3 -I scripts/check-boot-arp.py "$CAPTURE" "$LOG" "$ARPS"
         fi
         echo "boot-test[$MODE]: PASS - the checks passed, the root server is running and the kernel is ready"
         exit 0

@@ -47,6 +47,7 @@ From `cargo xtask run`:
 [INFO] pci: claimed 00:02.0
 [INFO] console[2]: root: the disk reads and writes
 [INFO] pci: claimed 00:03.0
+[INFO] console[2]: root: gateway MAC [52, 55, 0a, 00, 02, 02]
 [INFO] console[2]: root: the network answered
 ```
 
@@ -88,7 +89,9 @@ What works on `main` today, verified on every boot in QEMU:
 
 - **Real hardware.** Only QEMU has been tested.
 - **Device interrupts.** All are blocked, so drivers poll.
-- **A network stack.** The network driver moves raw Ethernet frames.
+- **A network stack.** The driver moves Ethernet frames. A bounded
+  [ARP check](docs/architecture/overview.md#checking-the-gateway-in-qemu)
+  resolves the QEMU gateway at boot.
 - **Filesystems.** The disk driver reads and writes single sectors.
 - **Security tooling** and the scripting runtime (milestone M7).
 
@@ -213,6 +216,7 @@ Details and the hardening checklist: [docs/roadmap.md](docs/roadmap.md).
 │   ├── pci/           # PCI enumeration
 │   ├── uart/          # 16550 serial driver logic
 │   ├── vtd/           # Intel VT-d register encodings
+│   ├── arp/           # Ethernet/IPv4 ARP request and reply checks
 │   ├── virtio/        # virtio disk and network driver logic
 │   ├── driver/        # what the virtio driver servers share (system calls)
 │   ├── loader/        # which pages a program needs
