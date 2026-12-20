@@ -84,5 +84,8 @@ rearming. Loss of either capability, exit of the owner or release of the
 claim must disconnect delivery, mask MSI and finish invalidation before
 any object is reused. Wake a blocked owner with `Revoked` and discard
 pending bits. Retire each disconnected vector for the rest of the boot.
-Refuse new bindings on exhaustion. None of these ring-3 operations exists
-yet.
+Refuse new bindings on exhaustion.
+
+[ADR 0039](0039-user-device-interrupt.md) implements a narrower version for
+QEMU's `edu` driver. The kernel keeps the Notification private inside the
+Interrupt object, and the driver checks its device acknowledgement.

@@ -167,16 +167,20 @@ impl Unit {
         Ok(())
     }
 
-    /// Install or remove entry zero for the boot interrupt check (ADR 0035).
+    /// Install or remove one of the 256 interrupt remapping entries.
     /// The caller serializes access to the unit and keeps the source masked.
     ///
     /// # Errors
     /// An uninitialized unit, occupied entry, or invalidation failure. A
     /// failure after writing the entry must stop boot.
-    pub fn set_interrupt(&self, entry: Option<vtd::InterruptEntry>) -> Result<(), Error> {
+    pub fn set_interrupt(
+        &self,
+        index: u8,
+        entry: Option<vtd::InterruptEntry>,
+    ) -> Result<(), Error> {
         let table = self.interrupt_table.ok_or(Error::Unsupported)?;
         let queue = self.queue.ok_or(Error::Unsupported)?;
-        let at = table as *mut u64;
+        let at = (table + u64::from(index) * 16) as *mut u64;
         // SAFETY: block_interrupts retained this unit's dedicated, page-aligned
         // HHDM frame. Each aligned word store is atomic on x86-64. Publish the
         // source check before presence, clear presence before invalidating.
@@ -190,7 +194,7 @@ impl Unit {
                 at.write_volatile(low);
             } else {
                 // Leave the exact SID check in place for any concurrent
-                // fetch of the old present word. This slot is never reused.
+                // fetch of the old present word. Rearm uses the same SID.
                 at.write_volatile(0);
             }
         }

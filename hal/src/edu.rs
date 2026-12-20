@@ -44,7 +44,7 @@ const MSI: u8 = 0x05;
 const MSI_64BIT: u16 = 1 << 7;
 const MSI_ENABLE: u16 = 1;
 /// A remappable format interrupt request for entry 0 of the table.
-const REMAPPABLE_ENTRY_0: u32 = 0xfee0_0010;
+const REMAPPABLE_ENTRY_0: u32 = vtd::interrupt_address(0);
 const RAISE_INTERRUPT: u64 = 0x60;
 const ACKNOWLEDGE: u64 = 0x64;
 

@@ -81,6 +81,8 @@ sender's capability in the derivation tree
 - The sender's endpoint capability must hold **`GRANT`**; a `Reply` carries
   one only if the caller consented, by naming a receive slot in its `Call`.
 - The receiver names one **empty slot** for it when it receives.
+- An [Interrupt](../adr/0039-user-device-interrupt.md) is private. Attempting
+  to transfer it gives `SourceEmpty`, including in a reply.
 - Every check runs before anything moves, and again at the rendezvous; a
   transfer that cannot complete fails the **sender** and delivers nothing, so
   both capability spaces stay unchanged.

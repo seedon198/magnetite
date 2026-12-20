@@ -13,6 +13,41 @@ const MEMORY_SPACE: u16 = 1 << 1;
 const BUS_MASTER: u16 = 1 << 2;
 const INTERRUPT_DISABLE: u16 = 1 << 10;
 
+/// The single-vector MSI capability of the QEMU test device. Valid only
+/// while its claim keeps the configuration page mapped.
+pub struct EduMsi {
+    config: ConfigPage,
+    offset: u16,
+}
+
+impl EduMsi {
+    /// Refuse an inactive function or any layout other than edu's one
+    /// 64-bit MSI capability. The caller separately checks the requester ID.
+    pub fn find(config: ConfigPage) -> Option<Self> {
+        let offset = pci::edu_msi(|at| config.read(at))?;
+        Some(Self { config, offset })
+    }
+
+    /// Keep the MSI source off until the owner rearms it.
+    pub fn mask(&self) {
+        self.config.write(self.offset, pci::EDU_MSI);
+        assert_eq!(
+            self.config.read(self.offset) & (1 << 16),
+            0,
+            "edu: MSI still enabled"
+        );
+    }
+
+    /// Send only remappable messages, with no subhandle, to the kernel's entry.
+    pub fn enable(&self, index: u8) {
+        self.config
+            .write(self.offset + 4, vtd::interrupt_address(index));
+        self.config.write(self.offset + 8, 0);
+        self.config.write(self.offset + 12, 0);
+        self.config.write(self.offset, pci::EDU_MSI | (1 << 16));
+    }
+}
+
 /// A function's configuration page, mapped.
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigPage {

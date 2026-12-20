@@ -105,6 +105,9 @@ pub fn invoke(
             Ok(InvokeOk::Created(obj))
         }
         Method::PciDeviceSet { on } => {
+            if !on {
+                crate::ipc::driver_irq::destroyed(ipc, cap.object);
+            }
             crate::device::set(cap.object, on).ok_or(InvokeError::Unsupported)?;
             Ok(InvokeOk::Done)
         }
@@ -164,6 +167,9 @@ pub fn invoke(
         }
         Method::CNodeMove { src, dst } => {
             let (src, dst) = (slot(reg, src)?, target(reg, dst)?);
+            if reg.cap(src).map_err(InvokeError::Cap)?.object.kind == ObjectKind::Interrupt {
+                return Err(InvokeError::Cap(CapError::NotPermitted));
+            }
             mdb::move_entry(reg, src, dst).map_err(|e| InvokeError::Cap(e.into()))?;
             Ok(InvokeOk::Done)
         }
@@ -181,6 +187,40 @@ pub fn invoke(
             }
         }
         Method::FrameIdentify => Ok(InvokeOk::Phys(cap.object.phys)),
+        Method::DeviceGrantInterrupt {
+            device,
+            thread,
+            cnode,
+            dst,
+        } => {
+            let writable = |id, kind| {
+                let at = slot(reg, id)?;
+                let cap = reg.cap(at).map_err(InvokeError::Cap)?;
+                if cap.object.kind != kind {
+                    return Err(InvokeError::WrongObject);
+                }
+                if !cap.allows(Rights::WRITE) {
+                    return Err(InvokeError::InsufficientRights);
+                }
+                Ok((at, cap.object))
+            };
+            let (parent, _) = writable(device, ObjectKind::PciDevice)?;
+            let (_, thread) = writable(thread, ObjectKind::Thread)?;
+            let (_, cnode) = writable(cnode, ObjectKind::CNode)?;
+            let owner = crate::thread::of_object(thread).ok_or(InvokeError::Unsupported)?;
+            let target = reg.index_of(cnode).ok_or(InvokeError::Unsupported)?;
+            let dst = reg.slot_in(target, dst).map_err(InvokeError::Cap)?;
+            crate::ipc::driver_irq::grant(reg, parent, owner, dst)?;
+            Ok(InvokeOk::Done)
+        }
+        Method::InterruptRearm => {
+            let me = crate::SCHED
+                .lock()
+                .current()
+                .ok_or(InvokeError::Unsupported)?;
+            crate::ipc::driver_irq::rearm(me)?;
+            Ok(InvokeOk::Done)
+        }
         Method::NotificationSignal { bits } => {
             crate::ipc::signal(ipc, cap.object, bits);
             Ok(InvokeOk::Done)

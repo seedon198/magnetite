@@ -53,6 +53,7 @@ even if the kernel stack is corrupt or overflowed.
 | `0x20`-`0x2F` | Legacy 8259 PICs, **remapped and fully masked** (`hal::pic`) | `0x27` / `0x2F`: spurious-IRQ sinks |
 | `0x30` | **LAPIC timer** - periodic, 100 Hz | kernel `timer_interrupt` (tick + preempt) |
 | `0x40` | QEMU `edu` MSI during the [boot check](../adr/0035-device-interrupts.md) | Wake the sole Notification owner once, then retire the vector and acknowledge any late MSI |
+| `0x41` | [Ring-3 edu driver](../adr/0039-user-device-interrupt.md) | Mask MSI and invalidate the route on each delivery. Only the owner can rearm after consuming the bit. |
 | `0xFF` | LAPIC spurious-interrupt vector (`hal::lapic`) | no-op, no EOI |
 
 The PICs power up mapped onto `0x08`-`0x0F`, on top of CPU exceptions, so even

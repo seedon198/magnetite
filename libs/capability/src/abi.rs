@@ -288,6 +288,10 @@ pub mod label {
     /// Map the Frame in slot `mr0` at address `mr1` of a PciDevice's DMA
     /// window with `mr2` rights.
     pub const PCI_DEVICE_MAP_DMA: u32 = 22;
+    /// Grant the claimed device's interrupt (`device`, `thread`, `cnode`, `dst`).
+    pub const DEVICE_GRANT_INTERRUPT: u32 = 23;
+    /// Rearm a consumed interrupt. No arguments.
+    pub const INTERRUPT_REARM: u32 = 24;
 }
 
 /// The ABI code of an object kind.
@@ -307,6 +311,7 @@ pub const fn kind_code(kind: ObjectKind) -> u64 {
         ObjectKind::IoPort => 10,
         ObjectKind::DeviceControl => 11,
         ObjectKind::PciDevice => 12,
+        ObjectKind::Interrupt => 13,
     }
 }
 
@@ -327,6 +332,7 @@ pub const fn kind_from_code(code: u64) -> Option<ObjectKind> {
         10 => ObjectKind::IoPort,
         11 => ObjectKind::DeviceControl,
         12 => ObjectKind::PciDevice,
+        13 => ObjectKind::Interrupt,
         _ => return None,
     })
 }
@@ -488,6 +494,16 @@ pub fn decode_method(info: MessageInfo, mr: [u64; MSG_REGISTERS]) -> Result<Meth
                 dst: slot(mr[2])?,
             }
         }
+        label::DEVICE_GRANT_INTERRUPT if info.caps() == 0 => {
+            need(4)?;
+            Method::DeviceGrantInterrupt {
+                device: slot(mr[0])?,
+                thread: slot(mr[1])?,
+                cnode: slot(mr[2])?,
+                dst: slot(mr[3])?,
+            }
+        }
+        label::INTERRUPT_REARM if info.length() == 0 && info.caps() == 0 => Method::InterruptRearm,
         label::PCI_DEVICE_FRAME => {
             need(3)?;
             Method::PciDeviceFrame {
@@ -710,11 +726,52 @@ mod tests {
 
     #[test]
     fn kind_codes_round_trip() {
-        for code in 0..13 {
+        for code in 0..14 {
             let kind = kind_from_code(code).unwrap();
             assert_eq!(kind_code(kind), code);
         }
-        assert_eq!(kind_from_code(13), None);
+        assert_eq!(kind_from_code(14), None);
+    }
+
+    #[test]
+    fn interrupts_are_granted_only_by_device_control() {
+        use crate::{Capability, ObjectRef, Rights};
+        let grant = msg(label::DEVICE_GRANT_INTERRUPT, 4, [1, 2, 3, 4]).unwrap();
+        let cap = |kind, rights| Capability::new(ObjectRef::new(kind, 0), rights);
+        assert!(grant
+            .authorize(&cap(ObjectKind::DeviceControl, Rights::WRITE))
+            .is_ok());
+        assert!(grant
+            .authorize(&cap(ObjectKind::PciDevice, Rights::ALL))
+            .is_err());
+        assert!(grant
+            .authorize(&cap(ObjectKind::DeviceControl, Rights::READ))
+            .is_err());
+        assert_eq!(
+            msg(label::DEVICE_GRANT_INTERRUPT, 4, [1, 2, 3, 0]),
+            Err(SysError::InvalidCap)
+        );
+        assert_eq!(
+            msg(label::DEVICE_GRANT_INTERRUPT, 3, [1, 2, 3, 4]),
+            Err(SysError::InvalidSyscall)
+        );
+        let rearm = msg(label::INTERRUPT_REARM, 0, [0; 4]).unwrap();
+        assert!(rearm
+            .authorize(&cap(ObjectKind::Interrupt, Rights::RECV))
+            .is_ok());
+        assert!(rearm
+            .authorize(&cap(ObjectKind::Notification, Rights::ALL))
+            .is_err());
+        assert_eq!(
+            msg(label::INTERRUPT_REARM, 1, [0; 4]),
+            Err(SysError::InvalidSyscall)
+        );
+        let kind = ObjectKind::Interrupt;
+        assert_eq!(kind.fixed_layout(), None);
+        assert_eq!(
+            msg(label::UNTYPED_RETYPE, 3, [kind_code(kind), 1, 4, 0]),
+            Err(SysError::Unsupported)
+        );
     }
 
     #[test]
@@ -748,7 +805,7 @@ mod tests {
     #[test]
     fn unknown_label_is_invalid_syscall() {
         assert_eq!(msg(0, 4, [0; 4]), Err(SysError::InvalidSyscall));
-        assert_eq!(msg(23, 4, [0; 4]), Err(SysError::InvalidSyscall));
+        assert_eq!(msg(25, 4, [0; 4]), Err(SysError::InvalidSyscall));
     }
 
     #[test]

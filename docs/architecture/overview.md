@@ -128,7 +128,9 @@ The kernel initially [blocks DMA](../adr/0028-iommu-default-deny.md) and
 Intel VT-d configuration. With QEMU's test device, the kernel briefly
 routes one [interrupt to an IPC server](../adr/0035-device-interrupts.md).
 It revokes the route and requires a fresh interrupt to be blocked before
-starting user programs. Drivers poll for completion. Without both forms
+starting user programs. The checks task then grants a separate route to a
+[ring-3 edu driver](../adr/0039-user-device-interrupt.md), verifies two
+deliveries and revokes it. Disk and network drivers poll. Without both forms
 of isolation, the kernel refuses PCI claims and the system can boot without
 the disk and network drivers.
 

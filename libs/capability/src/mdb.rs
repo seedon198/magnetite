@@ -20,11 +20,10 @@
 //!
 //! **The last capability.** Capabilities to one object form one contiguous run
 //! of the list, as long as every capability to it descends from one original
-//! and its capabilities only ever derive copies of the same object. That holds
-//! for every kind except Untyped, whose children are the objects retyped from
-//! it. So [`Deleted::last`], a check of the two list neighbours, is exact for
-//! every object except an Untyped region, whose memory is reclaimed by revoke
-//! instead.
+//! and its capabilities only ever derive copies of the same object. Only then
+//! is [`Deleted::last`], a check of the two neighbours, exact. Untyped memory
+//! is reclaimed by revoke. DeviceFrames and Interrupts can come between two
+//! PciDevice copies, so the kernel also checks its registry before release.
 
 use crate::space::CapError;
 use crate::{Capability, Rights};
@@ -97,8 +96,8 @@ pub struct Deleted<Obj> {
     /// The capability the slot held.
     pub cap: Capability<Obj>,
     /// Neither list neighbour names the same object, so this was the last
-    /// capability to it and the object can be destroyed. Exact for every
-    /// object but an Untyped region (see the module docs).
+    /// capability to it unless other object kinds can separate copies.
+    /// Untyped and PciDevice need separate lifetime checks.
     pub last: bool,
 }
 

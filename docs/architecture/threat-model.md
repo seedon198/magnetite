@@ -114,7 +114,13 @@ remapping starts with an empty table
 ([ADR 0029](../adr/0029-interrupt-remapping.md)). A [boot check](../adr/0035-device-interrupts.md)
 temporarily permits one exact requester ID to interrupt a kernel IPC server
 through a dedicated vector. It removes that route and verifies a fresh fault
-before starting user programs. Blocking the compatibility interrupt format
+before starting user programs. A separate [test driver](../adr/0039-user-device-interrupt.md)
+can then receive interrupts from that requester on a different vector.
+The driver's Interrupt is non-transferable and usable by only its owner.
+The kernel masks the route at delivery and requires consumption before
+rearming. It trusts the driver to acknowledge the device and cannot prevent
+the device or its driver from causing excess work. Revocation, owner exit
+or claim release retires the vector. Blocking the compatibility interrupt format
 rests on the VT-d specification. Boot tests
 only exercise the remappable format. On a machine without interrupt remapping
 or without an IOMMU (or with only an AMD one), devices are not confined, and

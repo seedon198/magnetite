@@ -462,6 +462,7 @@ fn task_checks() -> bool {
 
 /// The programs loaded here (ADR 0024), embedded by `build.rs`.
 const HELLO: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/hello.elf"));
+const EDU: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/edu.elf"));
 const DEVMGR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/devmgr.elf"));
 const SERIAL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial.elf"));
 const SERIAL_FAULT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/serial-fault.elf"));
@@ -881,6 +882,82 @@ fn dma_checks() -> bool {
     ok && ok2
 }
 
+/// Give the driver only a private interrupt, a reporting Notification, a
+/// handshake endpoint and one mapped register page. No DMA is mapped yet.
+fn interrupt_checks() -> Result<(), SysError> {
+    const GRANT: u64 = 54;
+    const START: u64 = 60;
+    const IRQ: u64 = 3;
+    const REGISTERS: u64 = 0x5f_f000;
+    const BAR: u64 = PCI_CONFIG; // vacant since find_edu
+    let args = [kind_code(ObjectKind::Endpoint), 1, START];
+    sys::invoke(H_BUDGET, label::UNTYPED_RETYPE, &args)?;
+    if !start(
+        EDU,
+        &[
+            (H_DONE, 1, sys::Rights::SEND),
+            (START, 2, sys::Rights::RECV),
+        ],
+    ) {
+        return Err(SysError::InvalidSyscall);
+    }
+    let rw = sys::Rights::READ | sys::Rights::WRITE;
+    let args = [
+        PCI_REGISTERS,
+        BAR,
+        u64::from((rw | sys::Rights::MAP).bits()),
+    ];
+    sys::invoke(sys::CNODE, label::CNODE_COPY, &args)?;
+    sys::invoke(
+        H_SPACE,
+        label::ADDRESS_SPACE_MAP_FRAME,
+        &[BAR, REGISTERS, u64::from(rw.bits())],
+    )?;
+
+    let grant = |device, cnode, dst| {
+        let args = [device, H_THREAD, cnode, dst];
+        sys::invoke(sys::DEVICE_CONTROL, label::DEVICE_GRANT_INTERRUPT, &args)
+    };
+    if grant(PCI_COPY, H_CNODE, IRQ) != Err(SysError::InsufficientRights)
+        || grant(PCI, sys::CNODE, IRQ) != Err(SysError::Unsupported)
+    {
+        return Err(SysError::InvalidSyscall);
+    }
+    // Revoke this branch of the claim without losing the parent's registers.
+    let args = [PCI, GRANT, u64::from(sys::Rights::WRITE.bits())];
+    sys::invoke(sys::CNODE, label::CNODE_COPY, &args)?;
+    grant(GRANT, H_CNODE, IRQ)?;
+    // An Interrupt and a DeviceFrame separate this copy from the others
+    // in the derivation list. Deleting it must leave the claim and IRQ live.
+    sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI_COPY])?;
+    if grant(PCI, H_CNODE, IRQ + 1) != Err(SysError::Unsupported) {
+        return Err(SysError::InvalidSyscall);
+    }
+    // The driver must be unable to send its interrupt back to our empty slot.
+    let reply = sys::call(START, MessageInfo::new(0, 0, 0), [0; 4], SOURCE)?;
+    if reply.info.caps() != 0 {
+        return Err(SysError::InvalidSyscall);
+    }
+    for cause in [1, 2] {
+        settle();
+        sys::write_device(PCI_AT + 0x60, cause);
+        if sys::wait(H_DONE)? != u64::from(cause) {
+            return Err(SysError::InvalidSyscall);
+        }
+    }
+    say(format_args!(
+        "checks: edu driver acknowledged and rearmed two interrupts"
+    ));
+    settle();
+    sys::revoke(sys::CNODE, GRANT)?;
+    if sys::wait(H_DONE)? != 4 {
+        return Err(SysError::InvalidSyscall);
+    }
+    sys::invoke(sys::CNODE, label::CNODE_DELETE, &[GRANT])?;
+    sys::invoke(sys::CNODE, label::CNODE_DELETE, &[BAR])?;
+    Ok(())
+}
+
 /// Claiming a device and reaching its registers (ADR 0030), on QEMU's `edu`.
 fn claim_checks() -> bool {
     let Some(edu) = find_edu() else {
@@ -950,11 +1027,20 @@ fn claim_checks() -> bool {
         };
         ok &= check("drive its registers", answers, Ok(()));
     }
+    if ok {
+        ok &= check(
+            "revoked the edu driver's interrupt while waiting",
+            interrupt_checks(),
+            Ok(()),
+        );
+        ok &= stop_program();
+        if !ok {
+            return false;
+        }
+    }
     ok &= dma_checks();
     // Deleting the device while a register page of it lives: the page stays
     // with its holder, so nobody else gets the device.
-    let gone = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI_COPY]);
-    ok &= check("delete the copy", gone, Ok(()));
     let gone = sys::invoke(sys::CNODE, label::CNODE_DELETE, &[PCI]);
     ok &= check("delete the device", gone, Ok(()));
     ok &= check(
