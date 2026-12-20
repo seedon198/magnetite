@@ -216,17 +216,19 @@ clamped to 32; the message registers hold the bytes little-endian). The server
 buffers a line per badge, logs it as `console[<badge>]: ...` at each newline,
 and replaces bytes that are not UTF-8 with U+FFFD.
 
-At every boot the checks task exercises the system calls, including every
-refusal above, and starts and stops each server. It also forces a page
+At every boot the checks task exercises system calls, including refusal
+paths, and loads test programs in separate address spaces. It forces a page
 fault during the serial driver's first call, checks for `PeerExited` and
 [starts a replacement](../adr/0038-serial-driver-recovery.md) from the
 same memory budget. It then exits, and the kernel reclaims every frame
 it used. A third program, `user/fault`, reads kernel
 memory and is ended by its page fault.
 
-The root server then starts the device manager and the serial driver, reports
-that they are running, and waits for good. The kernel logs `ready:` only after
-that.
+Root starts the device manager and probes COM2. A missing UART allows
+startup to continue. Root starts disk and network drivers when it can claim
+the corresponding devices. It starts the isolated packet server for the
+QEMU gateway check. After startup it reports readiness and waits. The
+kernel logs `ready:` only after root reports success.
 
 ## Writing a user program
 

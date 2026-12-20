@@ -23,8 +23,10 @@ Formatting is enforced by `rustfmt`; lints by `clippy`.
   `SCREAMING_SNAKE_CASE` consts. No Hungarian notation.
 - **Errors:** return `Result<T, E>` with explicit error enums. No `unwrap()` /
   `expect()` in kernel or server code paths that can fail at runtime; reserve
-  panics for genuine invariant violations. `panic!` in the kernel halts;
-  servers are restartable.
+  panics for genuine invariant violations. A kernel panic halts the system.
+  A user server that exits can leave its clients without a service. Only
+  the [serial startup probe](adr/0038-serial-driver-recovery.md) supports
+  automatic restart.
 - **Integer/hardware types:** fixed-width (`u64`, `u32`). Use `bitflags` or
   typed newtypes for register fields, never bare integers passed around.
 - **No `as` casts** where `From`/`TryFrom` works; `as` only for deliberate,

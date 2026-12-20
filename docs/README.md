@@ -40,9 +40,12 @@ trade-offs behind each subsystem. These records follow the path from
 starting a server to moving data through a driver.
 
 - [Program loader](adr/0024-user-space-loader.md) and [root server](adr/0027-root-server.md)
-- [PCI device manager](adr/0025-pci-configuration-access.md) and [serial driver](adr/0026-io-port-capability.md)
+- [PCI device manager](adr/0025-pci-configuration-access.md) and [serial driver](adr/0026-io-port-capability.md) with [startup recovery](adr/0038-serial-driver-recovery.md)
 - [DMA isolation](adr/0028-iommu-default-deny.md), [interrupt remapping](adr/0029-interrupt-remapping.md) and [PCI device capabilities](adr/0030-pci-device-capability.md)
 - [virtio disk driver](adr/0031-virtio-blk-server.md) and [virtio network driver](adr/0032-virtio-net-server.md)
+- [Isolated packet server](adr/0033-arp-parser-server.md), [IPv4 headers](adr/0034-ipv4-headers.md) and [UDP delivery](adr/0037-udp-delivery.md)
+- [Kernel interrupt check](adr/0035-device-interrupts.md) and [ring-3 interrupt driver](adr/0039-user-device-interrupt.md)
+- [Timed IPC calls](adr/0036-bounded-ipc-calls.md) and [device isolation review](adr/0040-device-isolation.md)
 
 ## Contributing
 

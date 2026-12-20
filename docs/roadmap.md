@@ -153,9 +153,16 @@ Synchronous IPC (blocking `Endpoint` send/receive/call) and the ring-3
   deliver a UDP payload of up to 16 bytes by value during the boot check.
 - [ ] Define port ownership, queue limits and transmit rights before
   offering UDP to applications. Keep the parser separate from device access.
-- [ ] Review device isolation (#208) before moving beyond QEMU. Document the
-  firmware assumptions and verify that unsupported configurations refuse
-  device access.
+- [x] Review [device isolation beyond QEMU](adr/0040-device-isolation.md)
+  and track each requirement separately (#208).
+- [ ] Check [peer isolation](https://github.com/seedon198/magnetite/issues/228)
+  before assigning sibling PCI functions to different owners.
+- [ ] Verify [bridge paths and requester IDs](https://github.com/seedon198/magnetite/issues/229)
+  before supporting downstream PCI devices.
+- [ ] Validate [firmware register assignments](https://github.com/seedon198/magnetite/issues/230)
+  against platform resources.
+- [ ] Require a [verified reset](https://github.com/seedon198/magnetite/issues/231)
+  before reassigning a device.
 
 ## M7: Security runtime & native tools
 
