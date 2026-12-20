@@ -227,7 +227,12 @@ fn block(boot_info: &BootInfo, virt: u64, phys: u64, root: u64) -> Result<Unit, 
 /// Forget recorded faults, so that the next is a check's own evidence.
 fn clear_faults(units: &[Option<Unit>]) {
     for unit in units.iter().flatten() {
-        while unit.take_fault().is_some() {}
+        // Revocation runs under the IPC lock with interrupts disabled.
+        // A device refilling the fault log must not keep us here forever.
+        assert!(
+            unit.capabilities().drain_faults(|| unit.take_fault()),
+            "iommu: fault log did not drain"
+        );
     }
 }
 

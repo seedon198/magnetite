@@ -49,8 +49,9 @@ can get a route. No system call or driver capability changes.
    with `Revoked`.
 
 Run these transitions with interrupts off on the single CPU, using the
-usual IPC and capability locks. A failed invalidation or missing delivery
-stops boot. A machine without a confined test source or a usable xAPIC
+usual IPC and capability locks. Before each probe, clear at most one
+full log of old faults and check once for an empty log. A persistent
+fault stream, failed invalidation or missing delivery stops boot. A machine without a confined test source or a usable xAPIC
 retains the ordinary IPC signal check. The QEMU boot tests require hardware
 delivery and revocation whenever they provide a confined test device,
 including when the PIT is absent.

@@ -15,6 +15,23 @@ fn locates_the_registers_the_capabilities_place() {
 }
 
 #[test]
+fn fault_drain_accepts_a_full_log_but_bounds_continuous_refills() {
+    let fault = Fault::decode(0, 1 << 63).unwrap();
+    for unit in [QEMU, Capabilities::new(0xff << 40, 0)] {
+        let (_, count) = unit.fault_records();
+        let mut full = (0..count).map(|_| fault);
+        assert!(unit.drain_faults(|| full.next()));
+        assert_eq!(full.next(), None);
+        let mut calls = 0;
+        assert!(!unit.drain_faults(|| {
+            calls += 1;
+            Some(fault)
+        }));
+        assert_eq!(calls, count + 1);
+    }
+}
+
+#[test]
 fn reads_what_the_unit_needs() {
     assert!(!QEMU.needs_write_buffer_flush());
     assert!(!QEMU.coherent());

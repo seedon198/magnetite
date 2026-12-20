@@ -214,6 +214,14 @@ impl Capabilities {
         )
     }
 
+    /// Drain at most one full set of recorded faults, then check once for
+    /// an empty log. Return false if the unit keeps producing new faults.
+    #[must_use]
+    pub fn drain_faults(&self, mut take: impl FnMut() -> Option<Fault>) -> bool {
+        let (_, count) = self.fault_records();
+        (0..=count).any(|_| take().is_none())
+    }
+
     /// The offset of the IOTLB invalidate register.
     #[must_use]
     pub const fn iotlb_register(&self) -> u64 {
